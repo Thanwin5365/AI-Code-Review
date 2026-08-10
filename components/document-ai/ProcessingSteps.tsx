@@ -16,9 +16,7 @@ const steps = [
   "Report Generation",
 ];
 
-export default function ProcessingSteps({
-  uploaded,
-}: ProcessingStepsProps) {
+export default function ProcessingSteps({ uploaded }: ProcessingStepsProps) {
   const [currentStep, setCurrentStep] = useState(-1);
 
   useEffect(() => {
@@ -33,7 +31,7 @@ export default function ProcessingSteps({
       setCurrentStep(step);
       step++;
 
-      if (step >= steps.length) {
+      if (step > steps.length) {
         clearInterval(interval);
       }
     }, 1000);
@@ -43,28 +41,21 @@ export default function ProcessingSteps({
 
   return (
     <div className="mt-6 rounded-xl bg-[#0F172A] p-5">
-      <h3 className="text-xl font-semibold text-white mb-4">
-        AI Processing
-      </h3>
+      <h3 className="text-xl font-semibold text-white mb-4">AI Processing</h3>
 
       <div className="space-y-3">
         {steps.map((step, index) => (
           <div key={step} className="flex items-center gap-3">
-
-            {index < currentStep && (
+            {currentStep > steps.length - 1 ? (
               <span className="text-green-400">✔</span>
-            )}
-
-            {index === currentStep && (
+            ) : index < currentStep ? (
+              <span className="text-green-400">✔</span>
+            ) : index === currentStep ? (
               <span className="text-yellow-400 animate-pulse">⏳</span>
-            )}
-
-            {index > currentStep && (
+            ) : (
               <span className="text-gray-500">⬜</span>
             )}
-
             <span className="text-white">{step}</span>
-
           </div>
         ))}
       </div>

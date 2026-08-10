@@ -319,12 +319,12 @@
       "If you’re ready to move from cloud chaos to cloud control — with governance, security and sovereignty built-in — reach out to us. Let us show you how our AWS Control Tower solution can accelerate your journey, reduce risk and empower your organization to innovate with confidence."
     ]
   },
-  {
+  { 
     "url": "https://www.alpha.ae/solutions/aws-services/aws-lambda/",
     "title": "AWS Lambda - Alpha Data",
     "headings": [
       "AWS Lambda"
-    ],
+    ],  
     "paragraphs": [
       "Alpha Data",
       "Welcome to the world of AWS Lambda, where serverless computing transforms how you build and scale applications! As an AWS Advanced Partner, we’re thrilled to introduce you to the groundbreaking capabilities of AWS Lambda and how it can revolutionize your application development. We’ll guide you through the key features, benefits, and best practices of AWS Lambda, and demonstrate how partnering with us can elevate your development process and enable you to achieve unparalleled agility and innovation.",

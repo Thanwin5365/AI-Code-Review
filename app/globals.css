@@ -24,3 +24,64 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+.prose {
+  max-width: none;
+}
+
+.prose h1,
+.prose h2,
+.prose h3 {
+  font-weight: bold;
+  margin-top: 16px;
+  margin-bottom: 10px;
+}
+
+.prose p {
+  margin-bottom: 10px;
+}
+
+.prose ul {
+  padding-left: 22px;
+  list-style: disc;
+}
+
+.prose ol {
+  padding-left: 22px;
+  list-style: decimal;
+}
+
+.prose li {
+  margin: 4px 0;
+}
+
+.prose code {
+  background: #1e293b;
+  color: white;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.prose pre {
+  background: #1e293b;
+  color: white;
+  padding: 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.prose table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.prose th,
+.prose td {
+  border: 1px solid #ddd;
+  padding: 8px;
+}
+
+.prose blockquote {
+  border-left: 4px solid #3b82f6;
+  padding-left: 12px;
+  color: gray;
+}

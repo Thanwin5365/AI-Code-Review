@@ -1,25 +1,47 @@
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
-
 export async function extractPdf(file: File): Promise<string> {
-  const arrayBuffer = await file.arrayBuffer();
+  const formData = new FormData();
 
-  const pdf = await pdfjsLib.getDocument({
-    data: arrayBuffer,
-  }).promise;
+  formData.append("file", file);
 
-  let text = "";
+  const response = await fetch(
+    "http://127.0.0.1:8000/extract/pdf",
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
 
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-    const page = await pdf.getPage(pageNumber);
+  const responseText = await response.text();
 
-    const content = await page.getTextContent();
+  console.log("Python PDF response:");
+  console.log(responseText);
 
-    const pageText = content.items
-      .map((item: any) => ("str" in item ? item.str : ""))
-      .join(" ");
+  if (!response.ok) {
+    console.error("Python PDF service error:", responseText);
 
-    text += pageText + "\n";
+    throw new Error(
+      `Python PDF extraction failed: ${responseText}`
+    );
   }
 
-  return text;
+  let data;
+
+  try {
+    data = JSON.parse(responseText);
+  } catch (error) {
+    console.error("Python returned invalid JSON:");
+    console.error(responseText);
+
+    throw new Error(
+      "Python PDF service returned invalid JSON."
+    );
+  }
+
+  if (!data.success || !data.text) {
+    throw new Error(
+      data.error || "No text extracted from PDF"
+    );
+  }
+
+  return data.text;
 }

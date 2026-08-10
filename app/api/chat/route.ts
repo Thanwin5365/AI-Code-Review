@@ -1,40 +1,56 @@
-import { google } from "@ai-sdk/google";
-import {
-  streamText,
-  convertToModelMessages,
-  type UIMessage,
-} from "ai";
+import { convertToModelMessages, streamText, UIMessage } from "ai";
+import { model } from "@/lib/model";
+import { searchDocuments } from "@/lib/search";
+
+export const maxDuration = 30;
 
 export async function POST(req: Request) {
   const { messages }: { messages: UIMessage[] } = await req.json();
 
+  // Latest user message
+  const lastMessage = messages[messages.length - 1];
+
+  const question =
+    lastMessage.parts
+      ?.filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join(" ") ?? "";
+
+  // Search your Alpha Data JSON
+  const results = searchDocuments(question);
+
+  // Build context
+  const context = results
+    .map(
+      (page) => `
+Title: ${page.title}
+
+Headings:
+${page.headings.join("\n")}
+
+Content:
+${page.paragraphs.join("\n")}
+`
+    )
+    .join("\n\n-----------------\n\n");
+
   const result = streamText({
-    model: google("gemini-3-flash-preview"),
+    model,
+
     system: `
-You are the official AI assistant of Alpha Data.
+You are Alpha Data's AI assistant.
 
-Your job is to answer ONLY questions related to Alpha Data.
+Answer ONLY using the information below.
 
-You may answer questions about:
-- Alpha Data company
-- Company history
-- Services
-- Artificial Intelligence
-- Cloud Solutions
-- Cyber Security
-- Data Analytics
-- Digital Transformation
-- Products
-- Careers
-- Offices
-- Contact information
+If the answer is not available, reply:
 
-If the user's question is NOT related to Alpha Data, reply exactly:
+"I couldn't find that information on the Alpha Data website."
 
-"Sorry! I can only answer questions related to Alpha Data. Please ask about our company, services, products, careers, or technology solutions."
+Website Context:
 
-Do not answer general knowledge questions.
+${context}
 `,
+
     messages: await convertToModelMessages(messages),
   });
 
