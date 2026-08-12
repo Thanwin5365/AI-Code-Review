@@ -1,43 +1,37 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-
-// ─── Icons ─────────────────────────────────────────────────────────
-// Using only essential icons, carefully chosen
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
-  ArrowLeft,
-  GitPullRequest,
-  Loader2,
-  CheckCircle2,
-  XCircle,
+  AlertCircle,
   AlertTriangle,
-  FileCode,
-  GitBranch,
-  MessageSquare,
-  RefreshCw,
-  Sparkles,
-  Clock,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Check,
-  Copy,
-  ExternalLink,
-  ThumbsUp,
-  Shield,
-  Zap,
-  Eye,
-  BookOpen,
-  Layers,
-  Terminal,
+  CircleDot,
   Code2,
+  ExternalLink,
+  FileCode2,
+  GitBranch,
+  GitPullRequest,
+  Info,
+  Layers3,
+  Loader2,
+  MessageSquare,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  ThumbsUp,
+  XCircle,
 } from "lucide-react";
-
-// ─── Types ──────────────────────────────────────────────────────────
 
 type ReviewStatus =
   | "idle"
-  | "starting"
   | "fetching"
   | "context"
   | "analyzing"
@@ -45,974 +39,1181 @@ type ReviewStatus =
   | "completed"
   | "failed";
 
+type Severity = "critical" | "high" | "medium" | "low";
+
 type Finding = {
-  id?: string;
-  title: string;
-  description?: string;
-  problem?: string;
-  why_it_matters?: string;
-  severity?: "critical" | "high" | "medium" | "low";
+  severity?: Severity;
   category?: string;
   file?: string;
   line?: number;
+  title?: string;
+  problem?: string;
+  description?: string;
+  why_it_matters?: string;
   impact?: string;
   suggestion?: string;
   suggested_fix?: string;
-  code?: string;
 };
 
-type ReviewResult = {
+type ChangeGroup = {
+  name: string;
+  files: string[];
+};
+
+type Review = {
   summary?: string;
+  riskLevel?: Severity;
   walkthrough?: string;
-  positivePoints?: string[];
   findings?: Finding[];
-  pr?: {
-  number?: number;
-  title?: string;
+  positivePoints?: string[];
+  groups?: ChangeGroup[];
+};
+
+type ReviewResponse = {
+  success?: boolean;
   repository?: string;
-  changedFiles?: number;
-  headSha?: string;
-};
-  groups?: {
-    name: string;
-    files: string[];
-  }[];
-};
-
-// ─── Helpers ───────────────────────────────────────────────────────
-
-function getSeverityColor(severity?: string) {
-  const s = (severity || "medium").toLowerCase();
-  if (s === "critical" || s === "high") return "danger";
-  if (s === "low") return "info";
-  return "warning";
-}
-
-function severityBadge(severity?: string) {
-  const color = getSeverityColor(severity);
-  const map = {
-    danger: "bg-rose-500/10 text-rose-400 border-rose-500/20",
-    warning: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-    info: "bg-sky-500/10 text-sky-400 border-sky-500/20",
+  pr?: {
+    number?: number;
+    title?: string;
+    author?: string;
+    repository?: string;
+    url?: string;
+    state?: string;
+    changedFiles?: number;
+    headSha?: string;
   };
-  return map[color as keyof typeof map] || map.warning;
+  review?: Review;
+  error?: string;
+};
+
+const WORKFLOW = [
+  {
+    key: "fetching",
+    title: "Fetching pull request",
+    description: "Reading pull request details from GitHub.",
+  },
+  {
+    key: "context",
+    title: "Building review context",
+    description: "Selecting the relevant changed files.",
+  },
+  {
+    key: "analyzing",
+    title: "Analyzing changes",
+    description: "Reviewing the code with Gemini.",
+  },
+  {
+    key: "verifying",
+    title: "Verifying findings",
+    description: "Checking findings against the changed code.",
+  },
+  {
+    key: "completed",
+    title: "Review complete",
+    description: "The review is ready.",
+  },
+];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function normalizeReview(data: any): ReviewResult {
-  const result = data?.review || data?.result || data || {};
-
-  return {
-    summary: result.summary || "",
-    walkthrough: result.walkthrough || result.summary || "",
-    positivePoints: result.positivePoints || result.positives || [],
-    findings: result.findings || result.issues || [],
-
-    pr: data?.pr || result.pr || {
-      number: result.prNumber,
-      title: result.title,
-      repository: result.repository,
-      changedFiles: result.changedFiles || result.filesChanged,
-      url: result.url,
-      headSha: result.headSha,
-    },
-
-    groups: result.groups || [],
-  };
+function normalizeReview(data: ReviewResponse): Review {
+  return data.review || {};
 }
+
+function severityRank(severity?: Severity) {
+  switch (severity) {
+    case "critical":
+      return 4;
+    case "high":
+      return 3;
+    case "medium":
+      return 2;
+    case "low":
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+function severityLabel(severity?: Severity) {
+  return severity ? severity.toUpperCase() : "MEDIUM";
+}
+
+function severityClasses(severity?: Severity) {
+  switch (severity) {
+    case "critical":
+      return {
+        text: "text-red-300",
+        muted: "text-red-300/70",
+        border: "border-red-500/20",
+        bg: "bg-red-500/10",
+        dot: "bg-red-400",
+      };
+
+    case "high":
+      return {
+        text: "text-orange-300",
+        muted: "text-orange-300/70",
+        border: "border-orange-500/20",
+        bg: "bg-orange-500/10",
+        dot: "bg-orange-400",
+      };
+
+    case "low":
+      return {
+        text: "text-blue-300",
+        muted: "text-blue-300/70",
+        border: "border-blue-500/20",
+        bg: "bg-blue-500/10",
+        dot: "bg-blue-400",
+      };
+
+    default:
+      return {
+        text: "text-amber-300",
+        muted: "text-amber-300/70",
+        border: "border-amber-500/20",
+        bg: "bg-amber-500/10",
+        dot: "bg-amber-400",
+      };
+  }
+}
+
+function riskClasses(risk?: Severity) {
+  switch (risk) {
+    case "critical":
+      return "border-red-500/20 bg-red-500/10 text-red-300";
+
+    case "high":
+      return "border-orange-500/20 bg-orange-500/10 text-orange-300";
+
+    case "low":
+      return "border-blue-500/20 bg-blue-500/10 text-blue-300";
+
+    default:
+      return "border-amber-500/20 bg-amber-500/10 text-amber-300";
+  }
+}
+
+function getFindingDescription(finding: Finding) {
+  return (
+    finding.problem ||
+    finding.description ||
+    "The reviewer identified a potential issue in this change."
+  );
+}
+
+function getFindingImpact(finding: Finding) {
+  return (
+    finding.why_it_matters ||
+    finding.impact ||
+    "This could affect the reliability, security, or maintainability of the application."
+  );
+}
+
 function getGitHubFileUrl(
   repository: string | undefined,
   sha: string | undefined,
   file: string | undefined,
   line?: number,
 ) {
-  if (!repository || !sha || !file) {
+  if (!repository || !file) {
     return "#";
   }
 
-  const encodedFile = file.split("/").map(encodeURIComponent).join("/");
+  const encodedFile = file
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
 
-  const lineNumber = line && line > 0 ? `#L${line}` : "";
+  const ref = sha || "main";
 
-  return `https://github.com/${repository}/blob/${sha}/${encodedFile}${lineNumber}`;
+  const lineNumber =
+    line && line > 0 ? `#L${line}` : "";
+
+  return `https://github.com/${repository}/blob/${ref}/${encodedFile}${lineNumber}`;
 }
 
-// ─── Workflow Data ────────────────────────────────────────────────
-
-const STEPS = [
-  { key: "fetching", label: "Receiving PR", desc: "Pull request received" },
-  { key: "context", label: "Gathering context", desc: "Fetching repo changes" },
-  { key: "analyzing", label: "AI analysis", desc: "Scanning code" },
-  { key: "verifying", label: "Verification", desc: "Checking findings" },
-  { key: "completed", label: "Done", desc: "Review complete" },
-];
-
-const STEP_ORDER = [
-  "fetching",
-  "context",
-  "analyzing",
-  "verifying",
-  "completed",
-] as const;
-
-function getStepState(stepKey: string, status: ReviewStatus) {
+function getStepState(
+  stepKey: string,
+  status: ReviewStatus,
+): "waiting" | "active" | "done" | "failed" {
   if (status === "failed") {
-    return stepKey === "fetching" ? "failed" : "waiting";
+    return "failed";
   }
-  if (status === "completed") return "done";
-  const idx = STEP_ORDER.indexOf(stepKey as any);
-  const cur = STEP_ORDER.indexOf(status as any);
-  if (idx < cur) return "done";
-  if (idx === cur) return "active";
+
+  if (status === "completed") {
+    return "done";
+  }
+
+  const currentIndex = WORKFLOW.findIndex((step) => step.key === status);
+
+  const stepIndex = WORKFLOW.findIndex((step) => step.key === stepKey);
+
+  if (stepIndex < currentIndex) {
+    return "done";
+  }
+
+  if (stepIndex === currentIndex) {
+    return "active";
+  }
+
   return "waiting";
 }
 
-// ─── Component ─────────────────────────────────────────────────────
-
 export default function CodeReviewPage() {
-  // ── State ──
-  const [repo, setRepo] = useState("Thanwin5365/React-project");
-  const [prNum, setPrNum] = useState("1");
+  const [repository, setRepository] = useState("Thanwin5365/React-project");
+
+  const [prNumber, setPrNumber] = useState("1");
+
   const [status, setStatus] = useState<ReviewStatus>("idle");
+
+  const [statusMessage, setStatusMessage] = useState("");
+
   const [error, setError] = useState("");
-  const [statusMsg, setStatusMsg] = useState("");
-  const [review, setReview] = useState<ReviewResult | null>(null);
-  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
-  const [showWalkthrough, setShowWalkthrough] = useState(true);
-  const [showGroups, setShowGroups] = useState(true);
-  const [copied, setCopied] = useState(false);
-  const [isStarting, setIsStarting] = useState(false);
+
+  const [review, setReview] = useState<ReviewResponse | null>(null);
+
+  const [expandedFinding, setExpandedFinding] = useState<number | null>(null);
+
+  const [findingFilter, setFindingFilter] = useState<"all" | Severity>("all");
+
+  const [search, setSearch] = useState("");
 
   const resultsRef = useRef<HTMLDivElement>(null);
 
-  // ── Scroll to results ──
-  useEffect(() => {
-    if (status === "completed" && review) {
+  async function handleStartReview() {
+    if (!repository.trim()) {
+      setError("Enter a GitHub repository.");
+      return;
+    }
+
+    if (!prNumber.trim()) {
+      setError("Enter a pull request number.");
+      return;
+    }
+
+    setError("");
+    setReview(null);
+    setExpandedFinding(null);
+    setFindingFilter("all");
+    setSearch("");
+
+    try {
+      setStatus("fetching");
+      setStatusMessage("Fetching pull request from GitHub...");
+
+      const response = await fetch("/api/code-review", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          repository: repository.trim(),
+          prNumber: Number(prNumber),
+        }),
+      });
+
+      const data = (await response.json()) as ReviewResponse;
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || `Code review failed (${response.status}).`,
+        );
+      }
+
+      setStatus("context");
+      setStatusMessage("Building the review context...");
+      await sleep(350);
+
+      setStatus("analyzing");
+      setStatusMessage("Gemini is analyzing the changed code...");
+      await sleep(350);
+
+      setStatus("verifying");
+      setStatusMessage("Verifying review findings...");
+      await sleep(350);
+
+      setReview(data);
+      setStatus("completed");
+      setStatusMessage("Review complete.");
+
       setTimeout(() => {
         resultsRef.current?.scrollIntoView({
           behavior: "smooth",
           block: "start",
         });
-      }, 400);
-    }
-  }, [status, review]);
-
-  // ── Start review ──
-  async function handleStartReview() {
-    if (!repo.trim()) {
-      setError("Repository name is required");
-      return;
-    }
-    if (!prNum.trim()) {
-      setError("PR number is required");
-      return;
-    }
-
-    setError("");
-    setStatusMsg("");
-    setReview(null);
-    setExpandedIdx(null);
-    setIsStarting(true);
-
-    try {
-      setStatus("fetching");
-      setStatusMsg("Connecting to GitHub...");
-
-      const res = await fetch("/api/code-review", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          repository: repo.trim(),
-          prNumber: Number(prNum),
-        }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(
-          data?.error || data?.message || `Request failed (${res.status})`,
-        );
-      }
-
-      setStatus("context");
-      setStatusMsg("Building context...");
-      await sleep(400);
-
-      setStatus("analyzing");
-      setStatusMsg("AI is reviewing code...");
-      await sleep(500);
-
-      setStatus("verifying");
-      setStatusMsg("Verifying results...");
-      await sleep(400);
-
-      const normalized = normalizeReview(data);
-      setReview(normalized);
-      setStatus("completed");
-      setStatusMsg("Review complete!");
+      }, 250);
     } catch (err) {
       console.error(err);
+
       setStatus("failed");
-      setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setIsStarting(false);
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while reviewing the pull request.",
+      );
     }
   }
 
-  function sleep(ms: number) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  // ── Reset ──
-  function handleReset() {
-    setReview(null);
-    setError("");
-    setStatusMsg("");
+  function resetReview() {
     setStatus("idle");
-    setExpandedIdx(null);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setStatusMessage("");
+    setError("");
+    setReview(null);
+    setExpandedFinding(null);
+    setFindingFilter("all");
+    setSearch("");
+
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
   }
 
-  // ── Copy ──
-  function handleCopy(text: string) {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
+  const normalizedReview = useMemo(
+    () => normalizeReview(review || {}),
+    [review],
+  );
 
-  // ── Computed ──
-  const findings = review?.findings || [];
-  const positives = review?.positivePoints || [];
+  const findings = normalizedReview.findings || [];
+
+  const positives = normalizedReview.positivePoints || [];
+
+  const filteredFindings = useMemo(() => {
+    return findings
+      .filter((finding) => {
+        if (findingFilter === "all") {
+          return true;
+        }
+
+        return finding.severity === findingFilter;
+      })
+      .filter((finding) => {
+        if (!search.trim()) {
+          return true;
+        }
+
+        const value = search.toLowerCase().trim();
+
+        return (
+          finding.title?.toLowerCase().includes(value) ||
+          finding.file?.toLowerCase().includes(value) ||
+          finding.category?.toLowerCase().includes(value)
+        );
+      })
+      .sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
+  }, [findings, findingFilter, search]);
 
   const counts = {
-    critical: findings.filter((f) => f.severity?.toLowerCase() === "critical")
-      .length,
+    critical: findings.filter((f) => f.severity === "critical").length,
 
-    high: findings.filter((f) => f.severity?.toLowerCase() === "high").length,
+    high: findings.filter((f) => f.severity === "high").length,
 
-    medium: findings.filter((f) => f.severity?.toLowerCase() === "medium")
-      .length,
+    medium: findings.filter((f) => f.severity === "medium").length,
 
-    low: findings.filter((f) => f.severity?.toLowerCase() === "low").length,
-
-    total: findings.length,
+    low: findings.filter((f) => f.severity === "low").length,
   };
 
-  const changedFiles = review?.pr?.changedFiles || 0;
-  const hasGroups = (review?.groups?.length || 0) > 0;
+  const totalFindings = findings.length;
 
-  // ─── Render ──────────────────────────────────────────────────────
+  const pr = review?.pr;
 
   return (
-    <div className="min-h-screen bg-[#080D1A] text-gray-100 font-sans antialiased">
-      {/* ── Background ── */}
-      <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCA2MCA2MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPjxnIGZpbGw9IiNmZmZmZmYiIGZpbGwtb3BhY2l0eT0iMC4wMyI+PHBhdGggZD0iTTM2IDM0djItSDI0di0yaDEyek0zNiAyNHYySDI0di0yaDEyeiIvPjwvZz48L2c+PC9zdmc+')] bg-[length:60px_60px]" />
-        <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] rounded-full bg-amber-500/5 blur-[120px]" />
-        <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] rounded-full bg-indigo-500/5 blur-[100px]" />
-      </div>
-
-      {/* ── Header ── */}
-      <header className="sticky top-0 z-30 border-b border-white/5 bg-[#0B1120]/80 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+    <div className="min-h-screen bg-[#090d14] text-slate-200">
+      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#090d14]/90 backdrop-blur-xl">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-5">
+          <div className="flex items-center gap-4">
             <Link
               href="/"
-              className="flex items-center gap-2 text-amber-400 hover:text-amber-300 transition-colors text-sm font-medium"
+              className="flex items-center gap-2 text-sm text-slate-400 transition hover:text-white"
             >
-              <ArrowLeft size={17} />
-              <span>Back</span>
+              <ArrowLeft size={16} />
+              Back
             </Link>
-            <div className="w-px h-6 bg-white/10" />
+
+            <div className="h-5 w-px bg-white/10" />
+
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                <GitPullRequest size={16} className="text-white" />
+              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-amber-500">
+                <GitPullRequest size={15} className="text-black" />
               </div>
+
               <div>
-                <h1 className="text-sm font-bold text-white">Code Review</h1>
-                <p className="text-[10px] text-gray-500">PR analysis</p>
+                <p className="text-sm font-semibold text-white">Code Review</p>
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Ready
-            </span>
-            {review && (
-              <button
-                onClick={handleReset}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/5 text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-all"
-              >
-                <RefreshCw size={13} />
-                New
-              </button>
-            )}
-          </div>
+
+          {review && (
+            <button
+              onClick={resetReview}
+              className="flex items-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.07] hover:text-white"
+            >
+              <RefreshCw size={13} />
+              New review
+            </button>
+          )}
         </div>
       </header>
 
-      {/* ── Main ── */}
-      <main className="max-w-6xl mx-auto px-5 py-8">
-        {/* ── Review Form ── */}
+      <main className="mx-auto max-w-7xl px-5 py-8">
         {!review && (
-          <section className="relative rounded-2xl border border-white/5 bg-white/[0.02] p-6 shadow-xl shadow-black/20">
-            <div className="flex items-start gap-4 mb-5">
-              <div className="p-2.5 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 shadow-lg shadow-amber-500/20">
-                <Sparkles size={18} className="text-white" />
+          <div className="mx-auto max-w-3xl">
+            <div className="mb-8">
+              <div className="mb-3 flex items-center gap-2 text-xs font-medium text-amber-400">
+                <Sparkles size={14} />
+                AI-powered pull request review
               </div>
-              <div>
-                <h2 className="text-lg font-semibold text-white">
-                  Run a PR Review
-                </h2>
-                <p className="text-sm text-gray-500">
-                  Connect a GitHub pull request for AI analysis
-                </p>
-              </div>
+
+              <h1 className="text-3xl font-semibold tracking-tight text-white">
+                Review a GitHub pull request
+              </h1>
+
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
+                Connect a pull request and get a focused review of the actual
+                changes, including bugs, security issues, reliability risks and
+                maintainability concerns.
+              </p>
             </div>
 
-            <div className="grid gap-3 md:grid-cols-[1fr_140px_auto]">
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">
-                  Repository
-                </label>
-                <div className="relative">
-                  <GitBranch
-                    size={15}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-600"
-                  />
+            <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+              <div className="border-b border-white/[0.07] px-5 py-4">
+                <p className="text-sm font-medium text-white">Pull request</p>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter the repository and PR number you want to review.
+                </p>
+              </div>
+
+              <div className="space-y-4 p-5">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-400">
+                    Repository
+                  </label>
+
+                  <div className="relative">
+                    <GitBranch
+                      size={15}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-600"
+                    />
+
+                    <input
+                      value={repository}
+                      onChange={(e) => setRepository(e.target.value)}
+                      placeholder="owner/repository"
+                      className="h-10 w-full rounded-md border border-white/10 bg-[#080c12] pl-9 pr-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-amber-500/50"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-400">
+                    Pull request
+                  </label>
+
                   <input
-                    value={repo}
-                    onChange={(e) => setRepo(e.target.value)}
-                    placeholder="owner/repo"
-                    className="w-full rounded-lg border border-white/10 bg-[#0F172A] pl-9 pr-3 py-2.5 text-sm text-white outline-none focus:border-amber-500/40 transition-all placeholder:text-gray-600"
+                    value={prNumber}
+                    onChange={(e) => setPrNumber(e.target.value)}
+                    type="number"
+                    min="1"
+                    className="h-10 w-full rounded-md border border-white/10 bg-[#080c12] px-3 text-sm text-white outline-none transition focus:border-amber-500/50"
                   />
                 </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">
-                  PR #
-                </label>
-                <input
-                  value={prNum}
-                  onChange={(e) => setPrNum(e.target.value)}
-                  type="number"
-                  min="1"
-                  placeholder="1"
-                  className="w-full rounded-lg border border-white/10 bg-[#0F172A] px-3 py-2.5 text-sm text-white outline-none focus:border-amber-500/40 transition-all placeholder:text-gray-600"
-                />
-              </div>
-              <div className="flex items-end">
+
                 <button
                   onClick={handleStartReview}
-                  disabled={
-                    isStarting || (status !== "idle" && status !== "failed")
-                  }
-                  className="w-full md:w-auto px-6 py-2.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 text-white font-medium text-sm transition-all hover:shadow-lg hover:shadow-amber-500/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  disabled={status !== "idle" && status !== "failed"}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-md bg-amber-500 px-4 text-sm font-semibold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {isStarting ? (
+                  {status !== "idle" && status !== "failed" ? (
                     <>
-                      <Loader2 size={16} className="animate-spin" />
-                      Reviewing
+                      <Loader2 size={15} className="animate-spin" />
+                      Reviewing...
                     </>
                   ) : (
                     <>
                       <Sparkles size={15} />
-                      Start
+                      Start review
                     </>
                   )}
                 </button>
-              </div>
-            </div>
 
-            {statusMsg && !error && (
-              <div className="mt-4 flex items-center gap-2.5 px-4 py-3 rounded-lg border border-amber-500/10 bg-amber-500/5 text-sm text-amber-300">
-                <Loader2 size={15} className="animate-spin" />
-                {statusMsg}
-              </div>
-            )}
-
-            {error && (
-              <div className="mt-4 flex items-start gap-3 px-4 py-3 rounded-lg border border-rose-500/10 bg-rose-500/5 text-sm">
-                <XCircle
-                  size={18}
-                  className="text-rose-400 flex-shrink-0 mt-0.5"
-                />
-                <div>
-                  <p className="font-medium text-rose-300">Failed</p>
-                  <p className="text-rose-300/70 text-xs mt-0.5">{error}</p>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* ── Workflow ── */}
-        {(status !== "idle" || review) && (
-          <section className="mt-8 rounded-2xl border border-white/5 bg-white/[0.02] p-6 shadow-xl shadow-black/20">
-            <div className="flex items-center gap-3 mb-5">
-              <Clock size={17} className="text-amber-400" />
-              <div>
-                <h3 className="text-sm font-semibold text-white">Workflow</h3>
-                <p className="text-xs text-gray-500">Real-time progress</p>
-              </div>
-            </div>
-
-            <div className="relative pl-12 space-y-3">
-              {STEPS.map((step) => {
-                const state = getStepState(step.key, status);
-                const isActive = state === "active";
-                const isDone = state === "done";
-                const isFailed = state === "failed";
-                const isWaiting = state === "waiting";
-
-                return (
-                  <div key={step.key} className="relative">
-                    {/* Line connector */}
-                    <div
-                      className={`absolute left-[-32px] top-5 w-px h-[calc(100%+12px)] ${isDone ? "bg-emerald-500/30" : isActive ? "bg-amber-500/30" : "bg-white/5"}`}
+                {error && (
+                  <div className="flex gap-3 rounded-md border border-red-500/20 bg-red-500/10 p-3">
+                    <XCircle
+                      size={17}
+                      className="mt-0.5 shrink-0 text-red-400"
                     />
 
-                    {/* Dot */}
-                    <div
-                      className={`absolute left-[-40px] top-0.5 w-7 h-7 rounded-full flex items-center justify-center border-2 transition-all ${
-                        isDone
-                          ? "border-emerald-500/50 bg-emerald-500/10"
-                          : isActive
-                            ? "border-amber-500/50 bg-amber-500/10 shadow-[0_0_20px_rgba(245,158,11,0.15)]"
-                            : isFailed
-                              ? "border-rose-500/50 bg-rose-500/10"
-                              : "border-white/10 bg-white/5"
-                      }`}
-                    >
-                      {isActive && (
-                        <Loader2
-                          size={14}
-                          className="text-amber-400 animate-spin"
-                        />
-                      )}
-                      {isDone && (
-                        <Check size={14} className="text-emerald-400" />
-                      )}
-                      {isFailed && (
-                        <XCircle size={14} className="text-rose-400" />
-                      )}
-                      {isWaiting && (
-                        <div className="w-1.5 h-1.5 rounded-full bg-white/20" />
-                      )}
-                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-red-300">
+                        Review failed
+                      </p>
 
-                    <div
-                      className={`py-1.5 px-4 rounded-lg border transition-all ${
-                        isDone
-                          ? "border-emerald-500/10 bg-emerald-500/5"
-                          : isActive
-                            ? "border-amber-500/20 bg-amber-500/5"
-                            : isFailed
-                              ? "border-rose-500/10 bg-rose-500/5"
-                              : "border-white/5 bg-white/[0.02]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p
-                            className={`text-sm font-medium ${isWaiting ? "text-gray-600" : "text-white"}`}
-                          >
-                            {step.label}
-                          </p>
-                          <p
-                            className={`text-xs ${isWaiting ? "text-gray-700" : "text-gray-500"}`}
-                          >
-                            {step.desc}
-                          </p>
-                        </div>
-                        {isActive && (
-                          <span className="text-[10px] font-medium text-amber-400 flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                            running
-                          </span>
-                        )}
-                        {isDone && (
-                          <CheckCircle2
-                            size={16}
-                            className="text-emerald-400 flex-shrink-0"
-                          />
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* ── Results ── */}
-        {review && status === "completed" && (
-          <div ref={resultsRef} className="mt-8 space-y-6">
-            {/* ── Overview ── */}
-            <section className="rounded-2xl border border-white/5 bg-white/[0.02] p-6 shadow-xl shadow-black/20">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-5">
-                <div className="flex items-start gap-4">
-                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/10">
-                    <GitPullRequest size={22} className="text-amber-400" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2.5 flex-wrap mb-1.5">
-                      <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                        PR #{review.pr?.number || prNum}
-                      </span>
-                      {changedFiles > 0 && (
-                        <span className="text-xs text-gray-500 flex items-center gap-1">
-                          <FileCode size={12} />
-                          {changedFiles} files
-                        </span>
-                      )}
-                    </div>
-                    <h2 className="text-xl font-bold text-white">
-                      {review.pr?.title || "Code review"}
-                    </h2>
-                    <p className="text-sm text-gray-500 mt-0.5">
-                      {review.pr?.repository || repo}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  <div className="px-3 py-2 rounded-lg bg-rose-500/5 border border-rose-500/10 text-center min-w-[56px]">
-                    <p className="text-[9px] uppercase tracking-wider text-gray-500">
-                      Critical
-                    </p>
-                    <p className="text-lg font-bold text-rose-400">
-                      {counts.critical}
-                    </p>
-                  </div>
-                  <div className="px-3 py-2 rounded-lg bg-orange-500/5 border border-orange-500/10 text-center min-w-[56px]">
-                    <p className="text-[9px] uppercase tracking-wider text-gray-500">
-                      High
-                    </p>
-                    <p className="text-lg font-bold text-orange-400">
-                      {counts.high}
-                    </p>
-                  </div>
-                  <div className="px-3 py-2 rounded-lg bg-amber-500/5 border border-amber-500/10 text-center min-w-[56px]">
-                    <p className="text-[9px] uppercase tracking-wider text-gray-500">
-                      Medium
-                    </p>
-                    <p className="text-lg font-bold text-amber-400">
-                      {counts.medium}
-                    </p>
-                  </div>
-                  <div className="px-3 py-2 rounded-lg bg-sky-500/5 border border-sky-500/10 text-center min-w-[56px]">
-                    <p className="text-[9px] uppercase tracking-wider text-gray-500">
-                      Low
-                    </p>
-                    <p className="text-lg font-bold text-sky-400">
-                      {counts.low}
-                    </p>
-                  </div>
-                  <div className="px-3 py-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 text-center min-w-[56px]">
-                    <p className="text-[9px] uppercase tracking-wider text-gray-500">
-                      Total
-                    </p>
-                    <p className="text-lg font-bold text-emerald-400">
-                      {counts.total}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* ── Walkthrough ── */}
-            <section className="rounded-2xl border border-white/5 bg-white/[0.02] overflow-hidden shadow-xl shadow-black/20">
-              <button
-                onClick={() => setShowWalkthrough(!showWalkthrough)}
-                className="w-full flex items-center justify-between px-6 py-4 hover:bg-white/5 transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <BookOpen size={17} className="text-sky-400" />
-                  <span className="text-sm font-medium text-white">
-                    Walkthrough
-                  </span>
-                  <span className="text-xs text-gray-500 hidden sm:inline">
-                    — what this PR does
-                  </span>
-                </div>
-                {showWalkthrough ? (
-                  <ChevronDown size={17} className="text-gray-500" />
-                ) : (
-                  <ChevronRight size={17} className="text-gray-500" />
-                )}
-              </button>
-              {showWalkthrough && (
-                <div className="border-t border-white/5 px-6 py-5">
-                  <div className="rounded-lg border border-amber-500/10 bg-amber-500/5 p-5">
-                    <p className="text-sm leading-7 text-gray-300">
-                      {review.walkthrough ||
-                        review.summary ||
-                        "No walkthrough available."}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </section>
-
-            {/* ── Change Groups ── */}
-            {hasGroups && (
-              <section className="rounded-2xl border border-white/5 bg-white/[0.02] overflow-hidden shadow-xl shadow-black/20">
-                <button
-                  onClick={() => setShowGroups(!showGroups)}
-                  className="w-full flex items-center justify-between px-6 py-4 hover:bg-white/5 transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <Layers size={17} className="text-indigo-400" />
-                    <span className="text-sm font-medium text-white">
-                      Change groups
-                    </span>
-                    <span className="text-xs text-gray-500 hidden sm:inline">
-                      — files grouped by area
-                    </span>
-                  </div>
-                  {showGroups ? (
-                    <ChevronDown size={17} className="text-gray-500" />
-                  ) : (
-                    <ChevronRight size={17} className="text-gray-500" />
-                  )}
-                </button>
-                {showGroups && (
-                  <div className="border-t border-white/5 px-6 py-5">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {review.groups?.map((group, idx) => (
-                        <div
-                          key={idx}
-                          className="rounded-lg border border-white/5 bg-white/[0.02] p-4 hover:bg-white/5 transition-colors"
-                        >
-                          <div className="flex items-center gap-2 mb-2.5">
-                            <Code2 size={14} className="text-amber-400" />
-                            <span className="text-sm font-medium text-white">
-                              {group.name}
-                            </span>
-                            <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-gray-500">
-                              {group.files.length}
-                            </span>
-                          </div>
-                          <div className="space-y-0.5 max-h-24 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-white/5">
-                            {group.files.slice(0, 5).map((file) => (
-                              <div
-                                key={file}
-                                className="font-mono text-[11px] text-gray-500 truncate"
-                              >
-                                {file}
-                              </div>
-                            ))}
-                            {group.files.length > 5 && (
-                              <div className="text-[10px] text-gray-600">
-                                +{group.files.length - 5} more
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
+                      <p className="mt-1 text-xs leading-5 text-red-300/70">
+                        {error}
+                      </p>
                     </div>
                   </div>
                 )}
-              </section>
-            )}
-
-            {/* ── Findings ── */}
-            <section className="rounded-2xl border border-white/5 bg-white/[0.02] p-6 shadow-xl shadow-black/20">
-              <div className="flex items-center justify-between mb-5">
-                <div className="flex items-center gap-3">
-                  <AlertTriangle size={18} className="text-amber-400" />
-                  <div>
-                    <h3 className="text-sm font-semibold text-white">
-                      Findings
-                    </h3>
-                    <p className="text-xs text-gray-500">Issues identified</p>
-                  </div>
-                </div>
-                <span className="text-xs px-3 py-1 rounded-full bg-white/5 text-gray-400 border border-white/5">
-                  {findings.length}
-                </span>
-              </div>
-
-              {findings.length === 0 ? (
-                <div className="rounded-xl border border-emerald-500/10 bg-emerald-500/5 py-10 text-center">
-                  <CheckCircle2
-                    size={32}
-                    className="text-emerald-400 mx-auto mb-3"
-                  />
-                  <p className="font-medium text-emerald-300">All clear</p>
-                  <p className="text-sm text-gray-500">No issues found</p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {findings.map((finding, idx) => {
-                    const severityColor = getSeverityColor(finding.severity);
-                    const isOpen = expandedIdx === idx;
-                    const badgeClass = severityBadge(finding.severity);
-                    const file = finding.file || "unknown";
-                    const line = finding.line || "";
-
-                    return (
-                      <div
-                        key={finding.id || idx}
-                        className={`rounded-xl border ${severityColor === "danger" ? "border-rose-500/10 bg-rose-500/5" : severityColor === "warning" ? "border-amber-500/10 bg-amber-500/5" : severityColor === "info" ? "border-sky-500/10 bg-sky-500/5" : "border-white/5 bg-white/[0.02]"} overflow-hidden transition-all`}
-                      >
-                        <button
-                          onClick={() => setExpandedIdx(isOpen ? null : idx)}
-                          className="w-full flex items-center gap-3.5 px-4 py-3.5 text-left hover:bg-white/5 transition-colors"
-                        >
-                          <div
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center border flex-shrink-0 ${severityColor === "danger" ? "border-rose-500/20 text-rose-400" : severityColor === "warning" ? "border-amber-500/20 text-amber-400" : severityColor === "info" ? "border-sky-500/20 text-sky-400" : "border-white/10 text-gray-400"}`}
-                          >
-                            <AlertTriangle size={14} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2 mb-0.5">
-                              <span
-                                className={`text-[9px] font-semibold uppercase px-2 py-0.5 rounded-full border ${badgeClass}`}
-                              >
-                                {finding.severity || "medium"}
-                              </span>
-                              <span className="text-[10px] text-gray-600">
-                                {finding.category || "code"}
-                              </span>
-                            </div>
-                            <p className="text-sm font-medium text-white truncate">
-                              {finding.title}
-                            </p>
-                            <p className="text-[11px] font-mono text-gray-600 truncate">
-                              {file}
-                              {line ? `:${line}` : ""}
-                            </p>
-                          </div>
-                          {isOpen ? (
-                            <ChevronDown
-                              size={16}
-                              className="text-gray-500 flex-shrink-0"
-                            />
-                          ) : (
-                            <ChevronRight
-                              size={16}
-                              className="text-gray-500 flex-shrink-0"
-                            />
-                          )}
-                        </button>
-
-                        {isOpen && (
-                          <div className="border-t border-white/5 px-5 py-5 bg-black/20">
-                            <div className="grid gap-5 md:grid-cols-2">
-                              <div>
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-600 mb-1.5">
-                                  Problem
-                                </p>
-                                <p className="text-sm text-gray-300 leading-relaxed">
-                                  {finding.problem ||
-                                    finding.description ||
-                                    "No description provided."}
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-600 mb-1.5">
-                                  Location
-                                </p>
-                                <div className="rounded-lg border border-white/5 bg-[#0F172A] px-3.5 py-2.5">
-                                  <p className="font-mono text-xs text-amber-300 truncate">
-                                    {file}
-                                  </p>
-                                  {line && (
-                                    <p className="text-[10px] text-gray-500 mt-0.5">
-                                      Line {line}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            {(finding.why_it_matters || finding.impact) && (
-                              <div className="mt-4">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-600 mb-1.5">
-                                  Why it matters
-                                </p>
-
-                                <p className="text-sm text-gray-300 leading-relaxed">
-                                  {finding.why_it_matters || finding.impact}
-                                </p>
-                              </div>
-                            )}
-
-                            {(finding.suggestion || finding.suggested_fix) && (
-                              <div className="mt-4">
-                                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-600 mb-1.5">
-                                  Suggested fix
-                                </p>
-
-                                <div className="rounded-lg border border-amber-500/10 bg-amber-500/5 p-4">
-                                  <p className="text-sm text-gray-300 leading-relaxed">
-                                    {finding.suggestion ||
-                                      finding.suggested_fix}
-                                  </p>
-                                </div>
-                              </div>
-                            )}
-
-                            {finding.code && (
-                              <div className="mt-4">
-                                <div className="flex items-center gap-2 mb-1.5">
-                                  <Terminal
-                                    size={13}
-                                    className="text-gray-600"
-                                  />
-                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-600">
-                                    Code snippet
-                                  </span>
-                                </div>
-                                <pre className="overflow-x-auto rounded-lg border border-white/5 bg-[#050B16] p-4 text-xs leading-6 text-gray-300">
-                                  <code>{finding.code}</code>
-                                </pre>
-                              </div>
-                            )}
-
-                            <div className="mt-4 flex flex-wrap gap-2">
-                              <a
-                                href={getGitHubFileUrl(
-                                  review.pr?.repository || repo,
-                                  review.pr?.headSha,
-                                  file,
-                                  finding.line,
-                                )}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3.5 py-1.5 text-xs text-gray-400 hover:text-white hover:border-white/20 transition-colors"
-                              >
-                                <ExternalLink size={12} />
-                                Open on GitHub
-                              </a>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleCopy(
-                                    finding.suggested_fix ||
-                                      finding.suggestion ||
-                                      finding.problem ||
-                                      "",
-                                  )
-                                }
-                                className="flex items-center gap-1.5 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3.5 py-1.5 text-xs text-amber-400 hover:bg-amber-500/10 transition-colors"
-                              >
-                                {copied ? (
-                                  <>
-                                    <Check size={12} />
-                                    Copied
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy size={12} />
-                                    Copy suggestion
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* ── Positive Points ── */}
-            {positives.length > 0 && (
-              <section className="rounded-2xl border border-emerald-500/10 bg-emerald-500/5 p-6 shadow-xl shadow-black/20">
-                <div className="flex items-center gap-3 mb-4">
-                  <ThumbsUp size={17} className="text-emerald-400" />
-                  <div>
-                    <h3 className="text-sm font-semibold text-emerald-300">
-                      What went well
-                    </h3>
-                    <p className="text-xs text-gray-500">
-                      Positive aspects of this PR
-                    </p>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  {positives.map((point, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg bg-emerald-500/5 border border-emerald-500/10"
-                    >
-                      <Check
-                        size={14}
-                        className="text-emerald-400 flex-shrink-0 mt-0.5"
-                      />
-                      <span className="text-sm text-gray-300">{point}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* ── Checks ── */}
-            <section className="rounded-2xl border border-white/5 bg-white/[0.02] p-6 shadow-xl shadow-black/20">
-              <div className="flex items-center gap-3 mb-4">
-                <Shield size={17} className="text-emerald-400" />
-                <div>
-                  <h3 className="text-sm font-semibold text-white">Checks</h3>
-                  <p className="text-xs text-gray-500">All steps completed</p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {[
-                  "PR fetched",
-                  "Files collected",
-                  "Context built",
-                  "AI analysis done",
-                  "Findings verified",
-                  "Review complete",
-                ].map((label) => (
-                  <div
-                    key={label}
-                    className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border border-emerald-500/10 bg-emerald-500/5"
-                  >
-                    <CheckCircle2 size={13} className="text-emerald-400" />
-                    <span className="text-sm text-gray-300">{label}</span>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* ── PR Chat ── */}
-            <section className="rounded-2xl border border-white/5 bg-white/[0.02] p-6 shadow-xl shadow-black/20">
-              <div className="flex items-center gap-3 mb-4">
-                <MessageSquare size={17} className="text-amber-400" />
-                <div>
-                  <h3 className="text-sm font-semibold text-white">PR Chat</h3>
-                  <p className="text-xs text-gray-500">Ask about this PR</p>
-                </div>
-                <span className="ml-auto text-[10px] px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                  Soon
-                </span>
-              </div>
-              <div className="flex gap-2.5">
-                <input
-                  disabled
-                  placeholder="Chat coming soon..."
-                  className="flex-1 rounded-lg border border-white/10 bg-[#0F172A] px-4 py-2.5 text-sm text-gray-500 outline-none cursor-not-allowed placeholder:text-gray-600"
-                />
-                <button
-                  disabled
-                  className="px-5 py-2.5 rounded-lg bg-white/5 text-gray-500 text-sm cursor-not-allowed border border-white/5"
-                >
-                  Ask
-                </button>
               </div>
             </section>
           </div>
         )}
+
+        {(status !== "idle" || review) && (
+          <section className="mx-auto mt-8 max-w-3xl rounded-xl border border-white/[0.08] bg-[#0d121b]">
+            <div className="border-b border-white/[0.07] px-5 py-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    Review progress
+                  </p>
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    {statusMessage || "Processing pull request..."}
+                  </p>
+                </div>
+
+                {status === "completed" && (
+                  <CheckCircle2 size={18} className="text-emerald-400" />
+                )}
+              </div>
+            </div>
+
+            <div className="p-5">
+              <div className="space-y-1">
+                {WORKFLOW.map((step, index) => {
+                  const state = getStepState(step.key, status);
+
+                  return (
+                    <div key={step.key} className="relative flex gap-4">
+                      {index < WORKFLOW.length - 1 && (
+                        <div
+                          className={`absolute left-[11px] top-7 h-[calc(100%-8px)] w-px ${
+                            state === "done"
+                              ? "bg-emerald-500/30"
+                              : "bg-white/[0.07]"
+                          }`}
+                        />
+                      )}
+
+                      <div
+                        className={`relative z-10 mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                          state === "done"
+                            ? "border-emerald-500/30 bg-emerald-500/10"
+                            : state === "active"
+                              ? "border-amber-500/30 bg-amber-500/10"
+                              : state === "failed"
+                                ? "border-red-500/30 bg-red-500/10"
+                                : "border-white/10 bg-white/[0.03]"
+                        }`}
+                      >
+                        {state === "done" && (
+                          <Check size={13} className="text-emerald-400" />
+                        )}
+
+                        {state === "active" && (
+                          <Loader2
+                            size={13}
+                            className="animate-spin text-amber-400"
+                          />
+                        )}
+
+                        {state === "failed" && (
+                          <XCircle size={13} className="text-red-400" />
+                        )}
+
+                        {state === "waiting" && (
+                          <CircleDot size={10} className="text-slate-700" />
+                        )}
+                      </div>
+
+                      <div className="pb-4">
+                        <p
+                          className={`text-sm font-medium ${
+                            state === "waiting"
+                              ? "text-slate-600"
+                              : "text-white"
+                          }`}
+                        >
+                          {step.title}
+                        </p>
+
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {step.description}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {review && status === "completed" && (
+          <div ref={resultsRef} className="mt-8 space-y-5">
+            <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+              <div className="flex flex-col gap-5 border-b border-white/[0.07] p-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start gap-4">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10">
+                    <GitPullRequest size={19} className="text-emerald-400" />
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1 className="text-lg font-semibold text-white">
+                        {pr?.title || "Pull request review"}
+                      </h1>
+
+                      <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                        {pr?.state || "open"}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                      <span>
+                        {pr?.repository || review.repository || repository}
+                      </span>
+
+                      <span>•</span>
+
+                      <span>PR #{pr?.number || prNumber}</span>
+
+                      {pr?.author && (
+                        <>
+                          <span>•</span>
+                          <span>opened by {pr.author}</span>
+                        </>
+                      )}
+
+                      {pr?.changedFiles && (
+                        <>
+                          <span>•</span>
+                          <span>{pr.changedFiles} files changed</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {pr?.url && (
+                    <a
+                      href={pr.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/[0.05] hover:text-white"
+                    >
+                      <ExternalLink size={13} />
+                      Open GitHub
+                    </a>
+                  )}
+
+                  <div
+                    className={`rounded-md border px-3 py-2 text-xs font-semibold ${riskClasses(
+                      normalizedReview.riskLevel,
+                    )}`}
+                  >
+                    {(normalizedReview.riskLevel || "medium").toUpperCase()}{" "}
+                    RISK
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 border-b border-white/[0.07] sm:grid-cols-4">
+                <Stat
+                  label="Critical"
+                  value={counts.critical}
+                  color="text-red-300"
+                />
+
+                <Stat
+                  label="High"
+                  value={counts.high}
+                  color="text-orange-300"
+                />
+
+                <Stat
+                  label="Medium"
+                  value={counts.medium}
+                  color="text-amber-300"
+                />
+
+                <Stat label="Low" value={counts.low} color="text-blue-300" />
+              </div>
+
+              <div className="p-5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Summary
+                </p>
+
+                <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-300">
+                  {normalizedReview.summary ||
+                    "The pull request was reviewed successfully."}
+                </p>
+              </div>
+            </section>
+
+            <div className="grid gap-5 lg:grid-cols-[1fr_300px]">
+              <div className="space-y-5">
+                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+                  <div className="border-b border-white/[0.07] p-5">
+                    <div className="flex items-center gap-2">
+                      <Code2 size={16} className="text-sky-400" />
+
+                      <h2 className="text-sm font-semibold text-white">
+                        Walkthrough
+                      </h2>
+                    </div>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                      A quick explanation of what changed.
+                    </p>
+                  </div>
+
+                  <div className="p-5">
+                    <div className="rounded-lg border border-white/[0.06] bg-[#0a0f17] px-5 py-4">
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          p: ({ children }) => (
+                            <p className="mb-3 text-[14px] leading-6 text-slate-300 last:mb-0">
+                              {children}
+                            </p>
+                          ),
+
+                          strong: ({ children }) => (
+                            <strong className="font-semibold text-white">
+                              {children}
+                            </strong>
+                          ),
+
+                          ul: ({ children }) => (
+                            <ul className="mb-4 ml-5 list-disc space-y-1.5 text-[14px] leading-6 text-slate-300">
+                              {children}
+                            </ul>
+                          ),
+
+                          li: ({ children }) => (
+                            <li className="pl-1 leading-6">{children}</li>
+                          ),
+
+                          code: ({ children }) => (
+                            <code className="rounded border border-white/[0.08] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[12px] text-sky-300">
+                              {children}
+                            </code>
+                          ),
+
+                          h2: ({ children }) => (
+                            <h2 className="mb-2 mt-5 text-[15px] font-semibold text-white first:mt-0">
+                              {children}
+                            </h2>
+                          ),
+
+                          h3: ({ children }) => (
+                            <h3 className="mb-2 mt-4 text-sm font-semibold text-sky-300">
+                              {children}
+                            </h3>
+                          ),
+                        }}
+                      >
+                        {normalizedReview.walkthrough ||
+                          normalizedReview.summary ||
+                          "No walkthrough available."}
+                      </ReactMarkdown>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+                  <div className="border-b border-white/[0.07] p-5">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle size={16} className="text-amber-400" />
+
+                          <h2 className="text-sm font-semibold text-white">
+                            Findings
+                          </h2>
+
+                          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-slate-400">
+                            {totalFindings}
+                          </span>
+                        </div>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          Review comments that need attention.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            ["all", "All"],
+                            ["critical", "Critical"],
+                            ["high", "High"],
+                            ["medium", "Medium"],
+                            ["low", "Low"],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <button
+                            key={key}
+                            onClick={() => setFindingFilter(key)}
+                            className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${
+                              findingFilter === key
+                                ? "bg-white/10 text-white"
+                                : "text-slate-500 hover:bg-white/[0.04] hover:text-slate-300"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="relative mt-4">
+                      <Search
+                        size={14}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-600"
+                      />
+
+                      <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search findings..."
+                        className="h-9 w-full rounded-md border border-white/10 bg-[#080c12] pl-9 pr-3 text-xs text-white outline-none placeholder:text-slate-600 focus:border-white/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-white/[0.06]">
+                    {filteredFindings.length === 0 ? (
+                      <div className="p-10 text-center">
+                        <CheckCircle2
+                          size={30}
+                          className="mx-auto text-emerald-400"
+                        />
+
+                        <p className="mt-3 text-sm font-medium text-white">
+                          No findings
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          Nothing matches the current filter.
+                        </p>
+                      </div>
+                    ) : (
+                      filteredFindings.map((finding, index) => {
+                        const severity = finding.severity || "medium";
+
+                        const colors = severityClasses(severity);
+
+                        const isOpen = expandedFinding === index;
+
+                        const file = finding.file || "Unknown file";
+
+                        const line = finding.line || 1;
+
+                        const githubUrl = getGitHubFileUrl(
+                          pr?.repository || review.repository || repository,
+                          pr?.headSha,
+                          file,
+                          line,
+                        );
+
+                        return (
+                          <article
+                            key={`${file}-${line}-${index}`}
+                            className="bg-[#0d121b]"
+                          >
+                            <button
+                              onClick={() =>
+                                setExpandedFinding(isOpen ? null : index)
+                              }
+                              className="flex w-full items-start gap-3 p-5 text-left transition hover:bg-white/[0.025]"
+                            >
+                              <div
+                                className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${colors.dot}`}
+                              />
+
+                              <div className="min-w-0 flex-1">
+                                <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${colors.border} ${colors.bg} ${colors.text}`}
+                                  >
+                                    {severityLabel(severity)}
+                                  </span>
+
+                                  <span className="text-[10px] text-slate-600">
+                                    {finding.category || "code"}
+                                  </span>
+                                </div>
+
+                                <h3 className="text-sm font-medium text-white">
+                                  {finding.title || "Potential issue"}
+                                </h3>
+
+                                <p className="mt-1 flex items-center gap-1.5 truncate font-mono text-[11px] text-slate-500">
+                                  <FileCode2 size={11} />
+                                  {file}
+                                  <span className="text-slate-700">:</span>
+                                  {line}
+                                </p>
+                              </div>
+
+                              {isOpen ? (
+                                <ChevronDown
+                                  size={16}
+                                  className="mt-1 shrink-0 text-slate-600"
+                                />
+                              ) : (
+                                <ChevronRight
+                                  size={16}
+                                  className="mt-1 shrink-0 text-slate-600"
+                                />
+                              )}
+                            </button>
+
+                            {isOpen && (
+                              <div className="border-t border-white/[0.06] bg-[#0a0f17] px-5 py-5">
+                                <div className="space-y-4">
+                                  <FindingBlock
+                                    title="Problem"
+                                    text={getFindingDescription(finding)}
+                                  />
+
+                                  <FindingBlock
+                                    title="Why this matters"
+                                    text={getFindingImpact(finding)}
+                                  />
+
+                                  {finding.suggestion && (
+                                    <FindingBlock
+                                      title="Suggested approach"
+                                      text={finding.suggestion}
+                                    />
+                                  )}
+
+                                  {finding.suggested_fix && (
+                                    <div>
+                                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                        Suggested fix
+                                      </p>
+
+                                      <pre className="overflow-x-auto rounded-lg border border-white/[0.07] bg-[#070b11] p-4 text-[13px] leading-6 text-slate-300">
+                                        <code>{finding.suggested_fix}</code>
+                                      </pre>
+                                    </div>
+                                  )}
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <a
+                                      href={githubUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-2 rounded-md bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+                                    >
+                                      <ExternalLink size={13} />
+                                      Open on GitHub
+                                    </a>
+
+                                    <span className="flex items-center gap-1.5 font-mono text-[10px] text-slate-600">
+                                      <FileCode2 size={11} />
+                                      {file}:{line}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              </div>
+
+              <aside className="space-y-5">
+                {positives.length > 0 && (
+                  <section className="rounded-xl border border-emerald-500/15 bg-[#0d121b]">
+                    <div className="border-b border-white/[0.07] p-4">
+                      <div className="flex items-center gap-2">
+                        <ThumbsUp size={15} className="text-emerald-400" />
+
+                        <h2 className="text-sm font-semibold text-white">
+                          What went well
+                        </h2>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 p-4">
+                      {positives.map((point, index) => (
+                        <div
+                          key={index}
+                          className="flex gap-2.5 rounded-md border border-emerald-500/10 bg-emerald-500/[0.04] p-3"
+                        >
+                          <Check
+                            size={13}
+                            className="mt-0.5 shrink-0 text-emerald-400"
+                          />
+
+                          <p className="text-xs leading-5 text-slate-300">
+                            {point}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+                  <div className="border-b border-white/[0.07] p-4">
+                    <div className="flex items-center gap-2">
+                      <Layers3 size={15} className="text-indigo-400" />
+
+                      <h2 className="text-sm font-semibold text-white">
+                        Changed areas
+                      </h2>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 p-4">
+                    {(normalizedReview.groups || []).map((group) => (
+                      <details
+                        key={group.name}
+                        className="group rounded-md border border-white/[0.06] bg-white/[0.015]"
+                      >
+                        <summary className="flex cursor-pointer list-none items-center gap-2 p-3 text-xs font-medium text-slate-300">
+                          <ChevronRight
+                            size={13}
+                            className="transition group-open:rotate-90"
+                          />
+
+                          <span>{group.name}</span>
+
+                          <span className="ml-auto text-[10px] text-slate-600">
+                            {group.files.length}
+                          </span>
+                        </summary>
+
+                        <div className="space-y-1 border-t border-white/[0.05] p-3">
+                          {group.files.map((file) => (
+                            <p
+                              key={file}
+                              className="truncate font-mono text-[10px] text-slate-600"
+                              title={file}
+                            >
+                              {file}
+                            </p>
+                          ))}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b] p-4">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck size={15} className="text-emerald-400" />
+
+                    <p className="text-sm font-semibold text-white">
+                      Review checks
+                    </p>
+                  </div>
+
+                  <div className="mt-4 space-y-2">
+                    {[
+                      "Pull request fetched",
+                      "Changed files collected",
+                      "Relevant context built",
+                      "AI analysis completed",
+                      "Findings verified",
+                    ].map((check) => (
+                      <div
+                        key={check}
+                        className="flex items-center gap-2 text-xs text-slate-400"
+                      >
+                        <CheckCircle2 size={13} className="text-emerald-400" />
+
+                        {check}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b] p-4">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare size={15} className="text-slate-500" />
+
+                    <p className="text-sm font-semibold text-white">PR chat</p>
+
+                    <span className="ml-auto rounded-full bg-white/[0.05] px-2 py-0.5 text-[9px] font-medium text-slate-600">
+                      COMING SOON
+                    </span>
+                  </div>
+
+                  <p className="mt-2 text-xs leading-5 text-slate-500">
+                    Ask questions about the pull request and its findings.
+                  </p>
+
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      disabled
+                      placeholder="Ask about this PR..."
+                      className="h-9 min-w-0 flex-1 rounded-md border border-white/[0.07] bg-[#080c12] px-3 text-xs text-slate-600 placeholder:text-slate-700"
+                    />
+
+                    <button
+                      disabled
+                      className="rounded-md border border-white/[0.07] px-3 text-xs text-slate-700"
+                    >
+                      Ask
+                    </button>
+                  </div>
+                </section>
+              </aside>
+            </div>
+          </div>
+        )}
       </main>
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: number;
+  color: string;
+}) {
+  return (
+    <div className="border-r border-white/[0.07] p-4 last:border-r-0">
+      <p className="text-[10px] uppercase tracking-wider text-slate-600">
+        {label}
+      </p>
+
+      <p className={`mt-1 text-xl font-semibold ${color}`}>{value}</p>
+    </div>
+  );
+}
+
+function FindingBlock({ title, text }: { title: string; text: string }) {
+  return (
+    <div>
+      <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        {title}
+      </p>
+
+      <p className="text-[14px] leading-6 text-slate-300">{text}</p>
     </div>
   );
 }
