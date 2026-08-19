@@ -1,4 +1,68 @@
 import { NextResponse } from "next/server";
+import {
+  buildDependencyGraph,
+  findCircularDependencies,
+  
+} from "@/lib/dependency-graph";
+import { scanRepository } from "@/lib/repository-scanner";
+import { analyzeRepositoryRelationships } from "@/lib/repository-relationships";
+import { analyzeApiContracts } from "@/lib/repository-api-contracts";
+import { analyzeRepositoryImpact } from "@/lib/repository-impact";
+import {
+  validateRepositoryBuild,
+} from "@/lib/repository-validation";
+
+async function fetchWithRetry(
+  url: string,
+  options: RequestInit,
+  retries = 3,
+  timeoutMs = 30000,
+): Promise<Response> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+
+    const timeout = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+
+    try {
+      console.log(
+        `GitHub request attempt ${attempt}/${retries}:`,
+        url,
+      );
+
+      const response = await fetch(url, {
+        ...options,
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeout);
+
+      return response;
+    } catch (error) {
+      clearTimeout(timeout);
+
+      lastError = error;
+
+      console.error(
+        `GitHub request failed on attempt ${attempt}/${retries}:`,
+        error,
+      );
+
+      if (attempt < retries) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, attempt * 2000),
+        );
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("GitHub request failed after multiple attempts.");
+}
 
 type ReviewRequest = {
   repository: string;
@@ -28,15 +92,26 @@ type ReviewFinding = {
 
   description?: string;
   impact?: string;
-  code?: string;
+
+  // Real source code from GitHub
+  code?: string[];
+  codeStartLine?: number;
 };
 
 type GeminiReview = {
-  summary: string;
-  riskLevel: "low" | "medium" | "high" | "critical";
-  walkthrough: string;
-  findings: ReviewFinding[];
-  positivePoints: string[];
+  summary?: string;
+  riskLevel?: "low" | "medium" | "high" | "critical";
+  walkthrough?: string;
+  findings?: ReviewFinding[];
+  positivePoints?: string[];
+
+  analysis?: {
+    bugs?: boolean;
+    security?: boolean;
+    performance?: boolean;
+    codeQuality?: boolean;
+    tests?: boolean;
+  };
 };
 
 function normalizeRepository(repository: string) {
@@ -180,6 +255,47 @@ function getChangedLineNumbers(patch: string | undefined) {
 
   return changedLines;
 }
+function getSourceCodeSnippet(
+  filePath: string,
+  lineNumber: number,
+  repositoryFiles: {
+    path: string;
+    content: string;
+  }[],
+) {
+  const repositoryFile = repositoryFiles.find(
+    (file) => file.path === filePath,
+  );
+
+  if (!repositoryFile || !repositoryFile.content) {
+    return {
+      code: [],
+      codeStartLine: Math.max(1, lineNumber - 5),
+    };
+  }
+
+  const lines = repositoryFile.content.split(/\r?\n/);
+
+  const contextBefore = 5;
+  const contextAfter = 5;
+
+  const startLine = Math.max(1, lineNumber - contextBefore);
+
+  const endLine = Math.min(
+    lines.length,
+    lineNumber + contextAfter,
+  );
+
+  const code = lines.slice(
+    startLine - 1,
+    endLine,
+  );
+
+  return {
+    code,
+    codeStartLine: startLine,
+  };
+}
 function verifyFinding(finding: ReviewFinding, files: GitHubFile[]) {
   const file = files.find((item) => item.filename === finding.file);
 
@@ -226,7 +342,218 @@ function verifyFinding(finding: ReviewFinding, files: GitHubFile[]) {
     reason: "",
   };
 }
+async function postFindingsToGitHub(
+  repository: string,
+  prNumber: number,
+  commitSha: string,
+  findings: ReviewFinding[],
+  githubToken: string,
+  summary: string,
+) {
+  const reviewComments = findings.map((finding) => ({
+    path: finding.file,
+    line: finding.line,
+    side: "RIGHT",
+    body: [
+      `### 🤖 AI Code Review — ${finding.severity?.toUpperCase() || "MEDIUM"}`,
+      "",
+      `**${finding.title}**`,
+      "",
+      `**Problem**`,
+      finding.problem,
+      "",
+      `**Why this matters**`,
+      finding.why_it_matters,
+      "",
+      `**Suggested approach**`,
+      finding.suggestion,
+      ...(finding.suggested_fix
+        ? ["", "**Suggested fix**", "```", finding.suggested_fix, "```"]
+        : []),
+    ].join("\n"),
+  }));
 
+  if (reviewComments.length === 0) {
+    return {
+      success: true,
+      posted: 0,
+      message: "No findings to post.",
+    };
+  }
+
+  const reviewUrl = `https://api.github.com/repos/${repository}/pulls/${prNumber}/reviews`;
+
+  const response = await fetch(reviewUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    body: JSON.stringify({
+      commit_id: commitSha,
+      body:
+        `## 🤖 AI Code Review\n\n${summary}\n\n` +
+        `Found **${findings.length} verified finding(s)** in this Pull Request.`,
+      event: "COMMENT",
+      comments: reviewComments,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+
+    console.error("GitHub review posting failed:", response.status, errorText);
+
+    return {
+      success: false,
+      posted: 0,
+      message: "Failed to post review to GitHub.",
+      details: errorText,
+    };
+  }
+
+  const result = await response.json();
+
+  console.log(`GitHub review posted successfully. Review ID: ${result.id}`);
+
+  return {
+    success: true,
+    posted: reviewComments.length,
+    reviewId: result.id,
+    message: "Review posted to GitHub successfully.",
+  };
+}
+function selectImpactAwareRepositoryFiles(
+  repositoryFiles: {
+    path: string;
+    content: string;
+  }[],
+  changedFileNames: Set<string>,
+  repositoryImpacts: {
+    file: string;
+    impactScore: number;
+    impactLevel: string;
+    directDependents: string[];
+    indirectDependents: string[];
+    apiDependents: string[];
+    exportDependents: string[];
+  }[],
+) {
+  const impactMap = new Map(
+    repositoryImpacts.map((impact) => [impact.file, impact]),
+  );
+
+  const selected = new Map<
+    string,
+    {
+      path: string;
+      content: string;
+      priority: number;
+      reason: string;
+    }
+  >();
+
+  // --------------------------------------------------
+  // PRIORITY 1 - CHANGED FILES
+  // --------------------------------------------------
+
+  for (const file of repositoryFiles) {
+    if (!changedFileNames.has(file.path)) {
+      continue;
+    }
+
+    selected.set(file.path, {
+      path: file.path,
+      content: file.content,
+      priority: 1000,
+      reason: "Changed in Pull Request",
+    });
+  }
+
+  // --------------------------------------------------
+  // PRIORITY 2 - IMPACT-ANALYZED FILES
+  // --------------------------------------------------
+
+  for (const impact of repositoryImpacts) {
+    const file = repositoryFiles.find((item) => item.path === impact.file);
+
+    if (!file) {
+      continue;
+    }
+
+    // Do not replace the priority of changed files.
+    if (changedFileNames.has(file.path)) {
+      continue;
+    }
+
+    let priority = impact.impactScore;
+
+    let reason = "Repository impact analysis";
+
+    if (impact.directDependents.length > 0) {
+      priority += 30;
+      reason = "Direct dependent of changed code";
+    }
+
+    if (impact.indirectDependents.length > 0) {
+      priority += 15;
+    }
+
+    if (impact.apiDependents.length > 0) {
+      priority += 25;
+      reason = "API-related dependency";
+    }
+
+    if (impact.exportDependents.length > 0) {
+      priority += 20;
+    }
+
+    selected.set(file.path, {
+      path: file.path,
+      content: file.content,
+      priority,
+      reason,
+    });
+  }
+
+  // --------------------------------------------------
+  // SORT BY IMPACT
+  // --------------------------------------------------
+
+  const result = [...selected.values()].sort((a, b) => b.priority - a.priority);
+
+  // --------------------------------------------------
+  // LIMIT CONTEXT
+  // --------------------------------------------------
+
+  const MAX_REPOSITORY_FILES = 40;
+  const MAX_REPOSITORY_CONTEXT = 180000;
+
+  const finalFiles: typeof result = [];
+
+  let totalCharacters = 0;
+
+  for (const file of result) {
+    if (finalFiles.length >= MAX_REPOSITORY_FILES) {
+      break;
+    }
+
+    if (totalCharacters + file.content.length > MAX_REPOSITORY_CONTEXT) {
+      continue;
+    }
+
+    finalFiles.push(file);
+
+    totalCharacters += file.content.length;
+  }
+
+  return {
+    files: finalFiles,
+    totalCharacters,
+  };
+}
 export async function POST(request: Request) {
   try {
     console.log("========== CODE REVIEW START ==========");
@@ -316,14 +643,14 @@ export async function POST(request: Request) {
 
     const prUrl = `https://api.github.com/repos/${repository}/pulls/${prNumber}`;
 
-    const prResponse = await fetch(prUrl, {
-      headers: {
-        Authorization: `Bearer ${githubToken}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      cache: "no-store",
-    });
+    const prResponse = await fetchWithRetry(prUrl, {
+  headers: {
+    Authorization: `Bearer ${githubToken}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  },
+  cache: "no-store",
+});
 
     if (!prResponse.ok) {
       const errorText = await prResponse.text();
@@ -363,14 +690,14 @@ export async function POST(request: Request) {
 
     const filesUrl = `https://api.github.com/repos/${repository}/pulls/${prNumber}/files?per_page=100`;
 
-    const filesResponse = await fetch(filesUrl, {
-      headers: {
-        Authorization: `Bearer ${githubToken}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      cache: "no-store",
-    });
+    const filesResponse = await fetchWithRetry(filesUrl, {
+  headers: {
+    Authorization: `Bearer ${githubToken}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  },
+  cache: "no-store",
+});
 
     if (!filesResponse.ok) {
       const errorText = await filesResponse.text();
@@ -403,6 +730,105 @@ export async function POST(request: Request) {
       "Change groups:",
       groups.map((group) => group.name),
     );
+    // --------------------------------------------------
+    // STEP 4A - SCAN REPOSITORY
+    // --------------------------------------------------
+
+    console.log("Step 4A - Scanning repository...");
+
+    const repositoryBranch =
+      pullRequest.head?.ref || pullRequest.base?.ref || "main";
+
+    const repositoryFiles = await scanRepository(
+      repository,
+      repositoryBranch,
+      githubToken,
+    );
+    // --------------------------------------------------
+    // STEP 4B - ANALYZE REPOSITORY RELATIONSHIPS
+    // --------------------------------------------------
+
+    console.log("Step 4B - Analyzing repository relationships...");
+
+    const repositoryRelationships =
+      analyzeRepositoryRelationships(repositoryFiles);
+      
+
+    console.log("Repository relationships:", repositoryRelationships.length);
+
+   // --------------------------------------------------
+// STEP 4B.25 - BUILD DEPENDENCY GRAPH
+// --------------------------------------------------
+
+console.log("Step 4B.25 - Building dependency graph...");
+
+const dependencyGraph =
+  buildDependencyGraph(
+    repositoryRelationships,
+  );
+
+const circularDependencies =
+  findCircularDependencies(
+    dependencyGraph,
+  );
+  const repositoryImpacts =
+  analyzeRepositoryImpact(
+    repositoryFiles,
+    repositoryRelationships,
+  );
+  const validation =
+  await validateRepositoryBuild(
+    repository,
+    pullRequest.head?.sha || "",
+    githubToken,
+  );
+
+const buildValidation =
+  validation.build;
+
+const testValidation =
+  validation.tests;
+
+console.log(
+  "Dependency graph nodes:",
+  dependencyGraph.nodes.length,
+);
+
+console.log(
+  "Dependency graph edges:",
+  dependencyGraph.edges.length,
+);
+
+console.log(
+  "Circular dependency cycles:",
+  circularDependencies.length,
+);
+
+for (const cycle of circularDependencies) {
+  console.log(
+    "Circular dependency:",
+    cycle.join(" -> "),
+  );
+}
+    // --------------------------------------------------
+    // STEP 4B.5 - ANALYZE API CONTRACTS
+    // --------------------------------------------------
+
+    console.log("Step 4B.5 - Analyzing API contracts...");
+
+    const apiContracts = analyzeApiContracts(
+      repositoryFiles,
+      repositoryRelationships,
+    );
+
+    console.log("API contracts:", apiContracts.length);
+    // --------------------------------------------------
+    // STEP 4B.75 - ANALYZE REPOSITORY IMPACT
+    // --------------------------------------------------
+
+    
+
+    console.log("Repository impact entries:", repositoryImpacts.length);
 
     // --------------------------------------------------
     // STEP 4 - BUILD CODE CONTEXT
@@ -470,18 +896,246 @@ ${patch}
     }
 
     const limitedCodeContext = contextParts.join("\n");
+    // --------------------------------------------------
+    // STEP 4C - BUILD REPOSITORY RELATIONSHIP CONTEXT
+    // --------------------------------------------------
 
-    console.log("Context characters:", limitedCodeContext.length);
+    console.log("Step 4C - Building repository relationship context...");
 
-    console.log(
-      "Files included in AI context:",
-      contextParts.length,
-      "of",
-      readableFiles.length,
+    // Files changed by the Pull Request
+    const changedFileNames = new Set(
+      readableFiles.map((file) => file.filename),
     );
 
-    console.log("Context characters:", limitedCodeContext.length);
+    // Find files directly connected to the changed files
+    const relatedFileNames = new Set<string>();
 
+    for (const relationship of repositoryRelationships) {
+      if (changedFileNames.has(relationship.from)) {
+        if (
+          relationship.to.includes("/") &&
+          !relationship.to.startsWith("/api/")
+        ) {
+          relatedFileNames.add(relationship.to);
+        }
+      }
+
+      if (changedFileNames.has(relationship.to)) {
+        relatedFileNames.add(relationship.from);
+      }
+    }
+
+    // Select changed files + directly related repository files
+    // Add files discovered through impact analysis
+    for (const impact of repositoryImpacts) {
+      if (!changedFileNames.has(impact.file)) {
+        continue;
+      }
+
+      for (const dependent of impact.directDependents) {
+        relatedFileNames.add(dependent);
+      }
+
+      for (const dependent of impact.indirectDependents) {
+        relatedFileNames.add(dependent);
+      }
+    }
+    const changedImpactFiles = repositoryImpacts.filter(
+      (impact) => changedFileNames.has(impact.file) && impact.impactScore > 0,
+    );
+    // ----------------------------------------
+// DEPENDENCY GRAPH CONTEXT
+// ----------------------------------------
+
+const dependencyGraphContext = `
+========================================
+DEPENDENCY GRAPH
+========================================
+
+NODES: ${dependencyGraph.nodes.length}
+EDGES: ${dependencyGraph.edges.length}
+
+DEPENDENCY EDGES:
+${dependencyGraph.edges
+  .map(
+    (edge) =>
+      `${edge.from} --[${edge.type}]--> ${edge.to}`,
+  )
+  .join("\n")}
+
+CIRCULAR DEPENDENCIES:
+${
+  circularDependencies.length > 0
+    ? circularDependencies
+        .map(
+          (cycle) =>
+            cycle.join(" -> "),
+        )
+        .join("\n")
+    : "None detected."
+}
+
+========================================
+`;
+    // --------------------------------------------------
+    // STEP 4D - IMPACT-AWARE CONTEXT SELECTION
+    // --------------------------------------------------
+
+    console.log("Step 4D - Selecting impact-aware repository context...");
+
+    const impactAwareContext = selectImpactAwareRepositoryFiles(
+      repositoryFiles,
+      changedFileNames,
+      repositoryImpacts,
+    );
+
+    const relevantRepositoryFiles = impactAwareContext.files;
+
+    console.log(
+      "Impact-aware repository files:",
+      relevantRepositoryFiles.length,
+    );
+
+    console.log(
+      "Impact-aware context characters:",
+      impactAwareContext.totalCharacters,
+    );
+
+    for (const file of relevantRepositoryFiles) {
+      console.log(
+        `Selected: ${file.path} | Priority: ${file.priority} | Reason: ${file.reason}`,
+      );
+    }
+
+    console.log("Changed files:", changedFileNames.size);
+
+    console.log("Related repository files:", relatedFileNames.size);
+    console.log("Impact-analyzed changed files:", changedImpactFiles.length);
+
+    console.log("Relevant repository files:", relevantRepositoryFiles.length);
+
+    // Build relationship text
+    const relationshipLines = repositoryRelationships
+      .filter(
+        (relationship) =>
+          changedFileNames.has(relationship.from) ||
+          changedFileNames.has(relationship.to),
+      )
+      .map((relationship) => {
+        return [
+          `TYPE: ${relationship.type}`,
+          `FROM: ${relationship.from}`,
+          `TO: ${relationship.to}`,
+          relationship.details ? `DETAILS: ${relationship.details}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+      })
+      .join("\n\n");
+
+    // Build source code for relevant files
+    const relevantRepositorySource = relevantRepositoryFiles
+      .map(
+        (file) => `
+--------------------------------------------------
+FILE: ${file.path}
+--------------------------------------------------
+
+${file.content}
+`,
+      )
+      .join("\n");
+
+    // Final repository context
+    const repositoryContext = `
+==================================================
+REPOSITORY-LEVEL CONTEXT
+==================================================
+
+The following repository relationships were discovered.
+
+Use these relationships to understand how the changed
+files interact with other files.
+
+${relationshipLines || "No relevant relationships found."}
+
+==================================================
+RELEVANT REPOSITORY SOURCE FILES
+==================================================
+
+${relevantRepositorySource || "No related repository source files found."}
+`;
+
+    console.log(
+      "Repository relationship context characters:",
+      repositoryContext.length,
+    );
+    // --------------------------------------------------
+    // STEP 4D - BUILD REPOSITORY IMPACT CONTEXT
+    // --------------------------------------------------
+
+    console.log("Step 4D - Building repository impact context...");
+
+    const impactContext =
+      changedImpactFiles.length > 0
+        ? changedImpactFiles
+            .map((impact, index) => {
+              return `
+--------------------------------------------------
+IMPACT ANALYSIS ${index + 1}
+--------------------------------------------------
+
+FILE: ${impact.file}
+
+IMPACT LEVEL: ${impact.impactLevel}
+
+IMPACT SCORE: ${impact.impactScore}
+
+DIRECT DEPENDENTS:
+${
+  impact.directDependents.length > 0
+    ? impact.directDependents.join("\n")
+    : "None"
+}
+
+INDIRECT DEPENDENTS:
+${
+  impact.indirectDependents.length > 0
+    ? impact.indirectDependents.join("\n")
+    : "None"
+}
+
+DIRECT DEPENDENCIES:
+${
+  impact.directDependencies.length > 0
+    ? impact.directDependencies.join("\n")
+    : "None"
+}
+
+API RELATIONSHIPS:
+${impact.apiDependents.length > 0 ? impact.apiDependents.join("\n") : "None"}
+
+EXPORT DEPENDENTS:
+${
+  impact.exportDependents.length > 0
+    ? impact.exportDependents.join("\n")
+    : "None"
+}
+
+REASONS:
+${
+  impact.reasons.length > 0
+    ? impact.reasons.join("\n")
+    : "No significant impact relationships detected."
+}
+`;
+            })
+            .join("\n")
+        : "No significant impact was detected for the changed files.";
+
+    console.log("Impact context characters:", impactContext.length);
+
+    console.log("Changed files with impact:", changedImpactFiles.length);
     // --------------------------------------------------
     // STEP 5 - GEMINI REVIEW
     // --------------------------------------------------
@@ -523,45 +1177,129 @@ ${pullRequest.body || "No description provided."}
 Changed files:
 ${files.length}
 
-==================================================
+\==================================================
 REVIEW OBJECTIVE
-==================================================
+\==================================================
 
 Analyze the ACTUAL CHANGED CODE.
 
-Focus on issues that could affect the application.
+The review engine must evaluate the Pull Request across
+five separate analysis areas.
 
-Look for:
+Do not treat these as generic recommendations.
 
-- Bugs
+Every reported issue must be supported by the changed code.
+
+\==================================================
+1. BUG DETECTION
+\==================================================
+
+Check for:
+
 - Incorrect logic
 - Runtime errors
-- Security vulnerabilities
+- Null / undefined problems
+- Incorrect conditions
+- Incorrect state management
+- Async problems
+- API contract mismatches
+- Breaking behavior
+- Incorrect assumptions
+- Missing edge-case handling
+
+Only report a bug when the changed code provides enough
+evidence that the problem can realistically occur.
+
+\==================================================
+2. SECURITY ANALYSIS
+\==================================================
+
+Check for:
+
 - Authentication problems
 - Authorization problems
 - Input validation problems
-- API contract mismatches
-- Error handling problems
-- Null / undefined problems
-- Async problems
-- Performance problems
-- Resource leaks
-- Incorrect state management
-- Breaking changes
-- Maintainability problems
+- Injection vulnerabilities
+- Sensitive information exposure
+- Unsafe file handling
+- Unsafe API usage
+- Credential or secret exposure
+- Improper access control
+- Security-sensitive configuration mistakes
+
+Do not report theoretical security problems without evidence
+in the changed code.
+
+\==================================================
+3. PERFORMANCE ANALYSIS
+\==================================================
+
+Check for:
+
+- Unnecessary expensive operations
+- Inefficient loops
+- Excessive API calls
+- Unnecessary network requests
+- Memory/resource leaks
+- Blocking operations
+- Inefficient data processing
+- Problems that could significantly affect application performance
+
+Do not report minor theoretical optimizations.
+
+\==================================================
+4. CODE QUALITY ANALYSIS
+\==================================================
+
+Check for:
+
 - Duplicate logic
-- Missing edge-case handling
-- Incorrect assumptions
-- Test gaps when they create a realistic risk
+- Difficult-to-maintain code
+- Incorrect abstraction
+- Dangerous complexity
+- Poor error handling
+- Maintainability problems
+- Code that is likely to cause future defects
 
-Do NOT complain about harmless stylistic preferences.
+Do not report harmless formatting or personal style preferences.
 
-Do NOT report an issue just because code could theoretically
-be written differently.
+\==================================================
+5. TEST ANALYSIS
+\==================================================
 
-Do NOT generate generic recommendations.
+Check whether the Pull Request introduces realistic situations
+where missing tests could allow a bug to reach production.
 
-Every finding must be supported by the changed code.
+Focus on:
+
+- New business logic
+- Important edge cases
+- Security-sensitive behavior
+- API behavior
+- Error handling
+- Critical state changes
+
+Do not report missing tests simply because every change does
+not have a test.
+
+\==================================================
+ANALYSIS RULE
+==================================================
+
+The five analysis areas are part of the review engine.
+
+A finding must belong to the most relevant category:
+
+bug
+security
+performance
+code-quality
+test
+
+If the same issue could belong to multiple categories,
+choose the category that best represents the primary problem.
+
+Prefer fewer accurate findings over many questionable findings.
 ==================================================
 CONTEXT LIMITATION RULE
 ==================================================
@@ -678,6 +1416,15 @@ Return exactly:
   "summary": "Short overall review summary.",
   "riskLevel": "low",
   "walkthrough": "Human-readable explanation of the PR.",
+
+  "analysis": {
+    "bugs": true,
+    "security": true,
+    "performance": true,
+    "codeQuality": true,
+    "tests": true
+  },
+
   "findings": [
     {
       "severity": "high",
@@ -705,6 +1452,171 @@ CHANGED CODE
 ==================================================
 
 ${limitedCodeContext}
+
+==================================================
+REPOSITORY-LEVEL ANALYSIS
+==================================================
+
+Do NOT review the changed files in isolation.
+Use the Impact Analysis to understand the potential blast
+radius of each changed file.
+
+When reviewing a changed file:
+
+1. Determine whether it has direct dependents.
+2. Determine whether it has indirect dependents.
+3. Check whether the changed behavior can affect those files.
+4. Check API relationships when an API route or API caller changes.
+5. Check dependency relationships when shared logic changes.
+6. Only report a cross-file finding when the source code
+   demonstrates an actual problem.
+
+Impact level is evidence about dependency scope, not evidence
+of a bug by itself.
+
+The repository context below contains relationships
+between the changed files and other files in the project.
+
+Use this context to identify cross-file problems.
+
+Check for:
+
+- Incorrect imports
+- Broken dependencies
+- API endpoint mismatches
+- Frontend/backend contract mismatches
+- Incorrect API response handling
+- Missing or incorrect functions
+- Incorrect exported/imported functions
+- Cross-file runtime errors
+- Changes that break dependent files
+- Security problems involving multiple files
+- Performance problems involving multiple files
+- Incorrect assumptions between frontend and backend
+
+Only report a cross-file issue when the provided repository
+code gives enough evidence.
+
+Do not invent relationships.
+
+Do not assume two files are related simply because they
+exist in the same repository.
+==================================================
+API CONTRACTS
+==================================================
+
+The following API contracts were statically discovered
+from the repository.
+
+Use these contracts to perform cross-file analysis.
+
+${apiContracts
+  .map(
+    (contract) => `
+--------------------------------------------------
+ENDPOINT: ${contract.endpoint}
+--------------------------------------------------
+
+CALLERS:
+${contract.callers.length > 0 ? contract.callers.join("\n") : "None discovered"}
+
+ROUTE FILES:
+${
+  contract.routeFiles.length > 0
+    ? contract.routeFiles.join("\n")
+    : "None discovered"
+}
+
+REQUEST FIELDS:
+${
+  contract.requestFields.length > 0
+    ? contract.requestFields.join(", ")
+    : "None discovered"
+}
+
+RESPONSE FIELDS:
+${
+  contract.responseFields.length > 0
+    ? contract.responseFields.join(", ")
+    : "None discovered"
+}
+
+DETAILS:
+${
+  contract.details.length > 0
+    ? contract.details.join("\n")
+    : "No additional issues detected statically."
+}
+`,
+  )
+  .join("\n")}
+  \==================================================
+IMPACT ANALYSIS
+\==================================================
+
+The following impact analysis describes how the changed
+files can affect other parts of the repository.
+
+Use this information to determine whether a Pull Request
+change can cause cross-file or downstream problems.
+
+IMPORTANT:
+
+- A high-impact file does NOT automatically contain a bug.
+- Impact level describes the potential blast radius of a change.
+- Do not report an issue simply because a file has high impact.
+- Use impact information together with the actual source code.
+- Only report a finding when the changed code provides evidence
+  of a real problem.
+
+${impactContext}
+==================================================
+DEPENDENCY GRAPH
+==================================================
+
+The repository dependency graph below represents
+how files, APIs, and other repository components
+are connected.
+
+Use this graph to identify:
+
+- Direct dependencies
+- Indirect dependencies
+- Cross-file relationships
+- API dependencies
+- Files affected by changes
+- Potential dependency breakage
+- Incorrect assumptions between connected files
+
+Do not report an issue simply because a dependency exists.
+
+Only report a problem when the graph and repository
+source provide enough evidence that the dependency
+creates a real issue.
+
+NODES:
+
+${dependencyGraph.nodes
+  .map((node) => `${node.type.toUpperCase()}: ${node.id}`)
+  .join("\n")}
+
+EDGES:
+
+${dependencyGraph.edges
+  .map(
+    (edge) =>
+      `${edge.from} --[${edge.type}]--> ${edge.to}${
+        edge.details ? ` (${edge.details})` : ""
+      }`,
+  )
+  .join("\n")}
+
+==================================================
+==================================================
+REPOSITORY CONTEXT
+==================================================
+
+${repositoryContext}
 `;
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${geminiApiKey}`;
@@ -814,6 +1726,23 @@ ${limitedCodeContext}
     if (!Array.isArray(review.positivePoints)) {
       review.positivePoints = [];
     }
+    if (!review.analysis || typeof review.analysis !== "object") {
+      review.analysis = {
+        bugs: true,
+        security: true,
+        performance: true,
+        codeQuality: true,
+        tests: true,
+      };
+    } else {
+      review.analysis = {
+        bugs: review.analysis.bugs !== false,
+        security: review.analysis.security !== false,
+        performance: review.analysis.performance !== false,
+        codeQuality: review.analysis.codeQuality !== false,
+        tests: review.analysis.tests !== false,
+      };
+    }
 
     if (!review.summary) {
       review.summary = "The Pull Request was analyzed successfully.";
@@ -823,7 +1752,12 @@ ${limitedCodeContext}
       review.walkthrough = review.summary;
     }
 
-    if (!["low", "medium", "high", "critical"].includes(review.riskLevel)) {
+    const validRiskLevels = ["low", "medium", "high", "critical"];
+
+    if (
+      typeof review.riskLevel !== "string" ||
+      !validRiskLevels.includes(review.riskLevel)
+    ) {
       review.riskLevel = "medium";
     }
 
@@ -869,41 +1803,81 @@ ${limitedCodeContext}
 
     const verifiedFindings: ReviewFinding[] = [];
 
-    const rejectedFindings: {
-      title: string;
-      file: string;
-      line: number;
-      reason: string;
-    }[] = [];
+const rejectedFindings: {
+  title: string;
+  file: string;
+  line: number;
+  reason: string;
+}[] = [];
 
-    for (const finding of normalizedFindings) {
-      const verification = verifyFinding(finding, files);
+for (const finding of normalizedFindings) {
+  const verification = verifyFinding(finding, files);
 
-      if (verification.valid) {
-        verifiedFindings.push({
-          ...finding,
-          description: finding.problem,
-          impact: finding.why_it_matters,
-          code: finding.suggested_fix,
-        });
+  if (verification.valid) {
+    const repositoryFile = repositoryFiles.find(
+      (file) => file.path === finding.file,
+    );
 
-        console.log(
-          `Verified finding: ${finding.title} (${finding.file}:${finding.line})`,
-        );
-      } else {
-        rejectedFindings.push({
-          title: finding.title,
-          file: finding.file,
-          line: finding.line,
-          reason: verification.reason,
-        });
+    let code: string[] = [];
+    let codeStartLine = Math.max(1, finding.line - 5);
 
-        console.log(
-          `Rejected finding: ${finding.title} - ${verification.reason}`,
-        );
-      }
+    if (repositoryFile?.content) {
+      const sourceLines = repositoryFile.content.split(/\r?\n/);
+
+      const contextBefore = 5;
+      const contextAfter = 5;
+
+      const startLine = Math.max(
+        1,
+        finding.line - contextBefore,
+      );
+
+      const endLine = Math.min(
+        sourceLines.length,
+        finding.line + contextAfter,
+      );
+
+      code = sourceLines.slice(
+        startLine - 1,
+        endLine,
+      );
+
+      codeStartLine = startLine;
     }
 
+    verifiedFindings.push({
+      ...finding,
+
+      description: finding.problem,
+
+      impact: finding.why_it_matters,
+
+      // REAL SOURCE CODE FROM THE REPOSITORY
+      code,
+
+      // FIRST LINE NUMBER OF THE DISPLAYED CODE
+      codeStartLine,
+
+      // KEEP AI FIX SEPARATE
+      suggested_fix: finding.suggested_fix,
+    });
+
+    console.log(
+      `Verified finding: ${finding.title} (${finding.file}:${finding.line})`,
+    );
+  } else {
+    rejectedFindings.push({
+      title: finding.title,
+      file: finding.file,
+      line: finding.line,
+      reason: verification.reason,
+    });
+
+    console.log(
+      `Rejected finding: ${finding.title} - ${verification.reason}`,
+    );
+  }
+}
     review.findings = verifiedFindings;
 
     console.log("Gemini findings:", normalizedFindings.length);
@@ -1097,7 +2071,24 @@ Do not create additional findings.
     }
 
     // --------------------------------------------------
-    // STEP 9 - RETURN RESULT
+    // STEP 9 - POST VERIFIED FINDINGS TO GITHUB
+    // --------------------------------------------------
+
+    console.log("Step 9 - Posting verified findings to GitHub...");
+
+    const githubReview = await postFindingsToGitHub(
+      repository,
+      prNumber,
+      pullRequest.head.sha,
+      review.findings,
+      githubToken,
+      review.summary,
+    );
+
+    console.log("GitHub review result:", githubReview);
+
+    // --------------------------------------------------
+    // STEP 10 - RETURN RESULT
     // --------------------------------------------------
 
     console.log("Findings:", review.findings.length);
@@ -1110,17 +2101,22 @@ Do not create additional findings.
       success: true,
 
       repository,
+       dependencyGraph: {
+        nodes: dependencyGraph.nodes,
+        edges: dependencyGraph.edges,
+        circularDependencies,
+      },
 
       pr: {
-  number: prNumber,
-  title: pullRequest.title,
-  author: pullRequest.user?.login || "Unknown",
-  repository,
-  url: pullRequest.html_url,
-  state: pullRequest.state,
-  changedFiles: files.length,
-  headSha: pullRequest.head?.sha,
-},
+        number: prNumber,
+        title: pullRequest.title,
+        author: pullRequest.user?.login || "Unknown",
+        repository,
+        url: pullRequest.html_url,
+        state: pullRequest.state,
+        changedFiles: files.length,
+        headSha: pullRequest.head?.sha,
+      },
 
       review: {
         summary: review.summary,
@@ -1132,6 +2128,7 @@ Do not create additional findings.
         findings: review.findings,
 
         positivePoints: review.positivePoints,
+        analysis: review.analysis,
 
         groups,
 
@@ -1143,6 +2140,11 @@ Do not create additional findings.
           rejected: rejectedFindings.length,
         },
       },
+      githubReview,
+      repositoryImpacts,
+      buildValidation,
+      testValidation,
+
     });
   } catch (error) {
     console.error("CODE REVIEW ROUTE ERROR:", error);

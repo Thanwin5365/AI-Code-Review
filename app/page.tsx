@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+
 import { motion, useScroll, useTransform, useMotionValue, useSpring } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -201,7 +202,7 @@ export default function Home() {
       y: [0, -10, -2, -6, 0],
       transition: {
         duration: 0.8,
-        ease: "easeInOut",
+        ease: "easeInOut" as const,
       },
     },
   };
@@ -212,19 +213,23 @@ export default function Home() {
     hover: {
       rotate: 360,
       scale: 1.08,
-      transition: { duration: 12, repeat: Infinity, ease: "linear" },
+      transition: { duration: 12, repeat: Infinity, ease: "linear" as const },
     },
   };
 
   // Center orb breathing icon
   const orbIconVariants = {
-    idle: { scale: 1, rotate: 0 },
-    hover: {
-      scale: [1, 1.2, 0.9, 1.1, 1],
-      rotate: [0, 180, 360],
-      transition: { duration: 2, repeat: Infinity, ease: "easeInOut" },
+  idle: { scale: 1, rotate: 0 },
+  hover: {
+    scale: [1, 1.2, 0.9, 1.1, 1],
+    rotate: [0, 180, 360],
+    transition: {
+      duration: 2,
+      repeat: Infinity,
+      ease: "easeInOut" as const,
     },
-  };
+  },
+};
 
   // Dynamic Data Sets
   const stats = [
