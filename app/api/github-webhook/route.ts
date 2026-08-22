@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { POST as codeReviewPOST } from "@/app/api/code-review/route";
 
 function verifyGithubSignature(
@@ -132,8 +132,8 @@ export async function POST(request: Request) {
     );
 
     const reviewResponse = await codeReviewPOST(
-      reviewRequest,
-    );
+  new NextRequest(reviewRequest),
+);
 
     const reviewData = await reviewResponse.json();
 

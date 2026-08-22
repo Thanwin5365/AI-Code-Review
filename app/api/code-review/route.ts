@@ -1,16 +1,26 @@
 import { NextResponse } from "next/server";
 import {
+  scanRepository,
+  type RepositoryFile,
+} from "@/lib/repository-scanner";
+import {
   buildDependencyGraph,
   findCircularDependencies,
-  
 } from "@/lib/dependency-graph";
-import { scanRepository } from "@/lib/repository-scanner";
+
+import {
+  getCachedRepository,
+  getRepositorySnapshot,
+  saveRepositorySnapshot,
+  updateRepositorySnapshot,
+  type RepositoryDatabaseFile,
+} from "@/lib/repository-database"; 
+
+import { verifyFindings } from "@/lib/code-review/verifyFindings";
 import { analyzeRepositoryRelationships } from "@/lib/repository-relationships";
 import { analyzeApiContracts } from "@/lib/repository-api-contracts";
 import { analyzeRepositoryImpact } from "@/lib/repository-impact";
-import {
-  validateRepositoryBuild,
-} from "@/lib/repository-validation";
+import { validateRepositoryBuild } from "@/lib/repository-validation";
 
 async function fetchWithRetry(
   url: string,
@@ -28,10 +38,7 @@ async function fetchWithRetry(
     }, timeoutMs);
 
     try {
-      console.log(
-        `GitHub request attempt ${attempt}/${retries}:`,
-        url,
-      );
+      console.log(`GitHub request attempt ${attempt}/${retries}:`, url);
 
       const response = await fetch(url, {
         ...options,
@@ -52,9 +59,7 @@ async function fetchWithRetry(
       );
 
       if (attempt < retries) {
-        await new Promise((resolve) =>
-          setTimeout(resolve, attempt * 2000),
-        );
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
       }
     }
   }
@@ -62,6 +67,43 @@ async function fetchWithRetry(
   throw lastError instanceof Error
     ? lastError
     : new Error("GitHub request failed after multiple attempts.");
+}
+async function getRepositoryFileContent(
+  repository: string,
+  filePath: string,
+  commitSha: string,
+  githubToken: string,
+): Promise<string> {
+  const url =
+    `https://api.github.com/repos/${repository}` +
+    `/contents/${filePath}?ref=${commitSha}`;
+
+  const response = await fetchWithRetry(
+    url,
+    {
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: "application/vnd.github+json",
+      },
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch repository file: ${filePath}`,
+    );
+  }
+
+  const data = await response.json();
+
+  if (!data.content) {
+    return "";
+  }
+
+  return Buffer.from(
+    data.content,
+    "base64",
+  ).toString("utf8");
 }
 
 type ReviewRequest = {
@@ -71,10 +113,12 @@ type ReviewRequest = {
 
 type GitHubFile = {
   filename: string;
+  previous_filename?: string;
   status: string;
   additions: number;
   deletions: number;
   changes: number;
+  sha: string;
   patch?: string;
 };
 
@@ -263,9 +307,7 @@ function getSourceCodeSnippet(
     content: string;
   }[],
 ) {
-  const repositoryFile = repositoryFiles.find(
-    (file) => file.path === filePath,
-  );
+  const repositoryFile = repositoryFiles.find((file) => file.path === filePath);
 
   if (!repositoryFile || !repositoryFile.content) {
     return {
@@ -281,15 +323,9 @@ function getSourceCodeSnippet(
 
   const startLine = Math.max(1, lineNumber - contextBefore);
 
-  const endLine = Math.min(
-    lines.length,
-    lineNumber + contextAfter,
-  );
+  const endLine = Math.min(lines.length, lineNumber + contextAfter);
 
-  const code = lines.slice(
-    startLine - 1,
-    endLine,
-  );
+  const code = lines.slice(startLine - 1, endLine);
 
   return {
     code,
@@ -644,13 +680,13 @@ export async function POST(request: Request) {
     const prUrl = `https://api.github.com/repos/${repository}/pulls/${prNumber}`;
 
     const prResponse = await fetchWithRetry(prUrl, {
-  headers: {
-    Authorization: `Bearer ${githubToken}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  },
-  cache: "no-store",
-});
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      cache: "no-store",
+    });
 
     if (!prResponse.ok) {
       const errorText = await prResponse.text();
@@ -691,13 +727,13 @@ export async function POST(request: Request) {
     const filesUrl = `https://api.github.com/repos/${repository}/pulls/${prNumber}/files?per_page=100`;
 
     const filesResponse = await fetchWithRetry(filesUrl, {
-  headers: {
-    Authorization: `Bearer ${githubToken}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  },
-  cache: "no-store",
-});
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      cache: "no-store",
+    });
 
     if (!filesResponse.ok) {
       const errorText = await filesResponse.text();
@@ -731,19 +767,249 @@ export async function POST(request: Request) {
       groups.map((group) => group.name),
     );
     // --------------------------------------------------
-    // STEP 4A - SCAN REPOSITORY
-    // --------------------------------------------------
+// STEP 4A - LOAD OR UPDATE REPOSITORY
+// --------------------------------------------------
 
-    console.log("Step 4A - Scanning repository...");
+console.log("Step 4A - Loading repository...");
 
-    const repositoryBranch =
-      pullRequest.head?.ref || pullRequest.base?.ref || "main";
+const repositoryBranch =
+  pullRequest.head?.ref ||
+  pullRequest.base?.ref ||
+  "main";
 
-    const repositoryFiles = await scanRepository(
+const repositoryCommitSha =
+  pullRequest.head?.sha || "";
+
+let repositoryFiles: RepositoryDatabaseFile[];
+
+// --------------------------------------------------
+// CHECK FOR EXACT COMMIT CACHE
+// --------------------------------------------------
+
+console.log("Checking Repository Code Database...");
+
+const cachedRepository = await getCachedRepository(
+  repository,
+  repositoryBranch,
+  repositoryCommitSha,
+);
+
+// --------------------------------------------------
+// CACHE HIT
+// --------------------------------------------------
+
+if (cachedRepository) {
+  console.log(
+    "Repository found in database with same commit SHA.",
+  );
+
+  console.log(
+    `Loading ${cachedRepository.files.length} files from Repository Code Database.`,
+  );
+
+  repositoryFiles = cachedRepository.files;
+}
+
+// --------------------------------------------------
+// CACHE MISS
+// --------------------------------------------------
+
+else {
+  console.log(
+    "Repository not found with current commit SHA.",
+  );
+
+  // ------------------------------------------------
+  // CHECK FOR PREVIOUS REPOSITORY SNAPSHOT
+  // ------------------------------------------------
+
+  const previousRepository =
+    await getRepositorySnapshot(
+      repository,
+      repositoryBranch,
+    );
+
+  // ----------------------------------------------
+  // FIRST TIME REPOSITORY
+  // ----------------------------------------------
+
+  if (!previousRepository) {
+    console.log(
+      "No previous repository found.",
+    );
+
+    console.log(
+      "Scanning entire repository from GitHub...",
+    );
+
+    repositoryFiles = await scanRepository(
       repository,
       repositoryBranch,
       githubToken,
     );
+
+    console.log(
+      `Repository scan complete. Files scanned: ${repositoryFiles.length}`,
+    );
+
+    console.log(
+      "Saving entire repository to Repository Code Database...",
+    );
+
+    await saveRepositorySnapshot(
+      repository,
+      repositoryBranch,
+      repositoryCommitSha,
+      repositoryFiles,
+    );
+
+    console.log(
+      "Repository successfully saved to Repository Code Database.",
+    );
+  }
+
+  // ----------------------------------------------
+  // REPOSITORY ALREADY EXISTS - INCREMENTAL UPDATE
+  // ----------------------------------------------
+
+  else {
+    console.log(
+      "Previous repository snapshot found.",
+    );
+
+    console.log(
+      `Previous commit SHA: ${previousRepository.commitSha}`,
+    );
+
+    console.log(
+      `New commit SHA: ${repositoryCommitSha}`,
+    );
+
+    console.log(
+      "Updating only changed repository files...",
+    );
+
+    // Create a copy of the old repository
+    repositoryFiles = [
+      ...previousRepository.files,
+    ];
+
+    // Create fast lookup map
+    const fileMap = new Map(
+      repositoryFiles.map((file) => [
+        file.path,
+        file,
+      ]),
+    );
+
+    // --------------------------------------------
+    // PROCESS CHANGED FILES
+    // --------------------------------------------
+
+    for (const changedFile of files) {
+      const filePath =
+        changedFile.filename;
+
+      console.log(
+        `Processing ${changedFile.status}: ${filePath}`,
+      );
+
+      // ------------------------------------------
+      // DELETED FILE
+      // ------------------------------------------
+
+      if (
+        changedFile.status === "removed"
+      ) {
+        fileMap.delete(filePath);
+
+        console.log(
+          `Deleted from database: ${filePath}`,
+        );
+
+        continue;
+      }
+
+      // ------------------------------------------
+      // RENAMED FILE
+      // ------------------------------------------
+
+      if (
+        changedFile.status === "renamed"
+      ) {
+        const oldPath =
+          changedFile.previous_filename;
+
+        if (oldPath) {
+          fileMap.delete(oldPath);
+
+          console.log(
+            `Removed old file path: ${oldPath}`,
+          );
+        }
+      }
+
+      // ------------------------------------------
+      // ADDED / MODIFIED / RENAMED
+      // ------------------------------------------
+
+      const content =
+        await getRepositoryFileContent(
+          repository,
+          filePath,
+          repositoryCommitSha,
+          githubToken,
+        );
+
+      fileMap.set(
+  filePath,
+  {
+    path: filePath,
+    sha: changedFile.sha,
+    size: content.length,
+    content,
+  },
+);
+
+      console.log(
+        `Updated repository file: ${filePath}`,
+      );
+    }
+
+    // Convert Map back to array
+    repositoryFiles =
+      Array.from(
+        fileMap.values(),
+      );
+
+    console.log(
+      `Incremental repository update complete.`,
+    );
+
+    console.log(
+      `Total repository files: ${repositoryFiles.length}`,
+    );
+
+    // --------------------------------------------
+    // SAVE UPDATED REPOSITORY
+    // --------------------------------------------
+
+    console.log(
+      "Saving updated repository snapshot...",
+    );
+
+    await updateRepositorySnapshot(
+      repository,
+      repositoryBranch,
+      repositoryCommitSha,
+      repositoryFiles,
+    );
+
+    console.log(
+      "Repository Code Database successfully updated.",
+    );
+  }
+}
     // --------------------------------------------------
     // STEP 4B - ANALYZE REPOSITORY RELATIONSHIPS
     // --------------------------------------------------
@@ -752,64 +1018,41 @@ export async function POST(request: Request) {
 
     const repositoryRelationships =
       analyzeRepositoryRelationships(repositoryFiles);
-      
 
     console.log("Repository relationships:", repositoryRelationships.length);
 
-   // --------------------------------------------------
-// STEP 4B.25 - BUILD DEPENDENCY GRAPH
-// --------------------------------------------------
+    // --------------------------------------------------
+    // STEP 4B.25 - BUILD DEPENDENCY GRAPH
+    // --------------------------------------------------
 
-console.log("Step 4B.25 - Building dependency graph...");
+    console.log("Step 4B.25 - Building dependency graph...");
 
-const dependencyGraph =
-  buildDependencyGraph(
-    repositoryRelationships,
-  );
+    const dependencyGraph = buildDependencyGraph(repositoryRelationships);
 
-const circularDependencies =
-  findCircularDependencies(
-    dependencyGraph,
-  );
-  const repositoryImpacts =
-  analyzeRepositoryImpact(
-    repositoryFiles,
-    repositoryRelationships,
-  );
-  const validation =
-  await validateRepositoryBuild(
-    repository,
-    pullRequest.head?.sha || "",
-    githubToken,
-  );
+    const circularDependencies = findCircularDependencies(dependencyGraph);
+    const repositoryImpacts = analyzeRepositoryImpact(
+      repositoryFiles,
+      repositoryRelationships,
+    );
+    const validation = await validateRepositoryBuild(
+      repository,
+      pullRequest.head?.sha || "",
+      githubToken,
+    );
 
-const buildValidation =
-  validation.build;
+    const buildValidation = validation.build;
 
-const testValidation =
-  validation.tests;
+    const testValidation = validation.tests;
 
-console.log(
-  "Dependency graph nodes:",
-  dependencyGraph.nodes.length,
-);
+    console.log("Dependency graph nodes:", dependencyGraph.nodes.length);
 
-console.log(
-  "Dependency graph edges:",
-  dependencyGraph.edges.length,
-);
+    console.log("Dependency graph edges:", dependencyGraph.edges.length);
 
-console.log(
-  "Circular dependency cycles:",
-  circularDependencies.length,
-);
+    console.log("Circular dependency cycles:", circularDependencies.length);
 
-for (const cycle of circularDependencies) {
-  console.log(
-    "Circular dependency:",
-    cycle.join(" -> "),
-  );
-}
+    for (const cycle of circularDependencies) {
+      console.log("Circular dependency:", cycle.join(" -> "));
+    }
     // --------------------------------------------------
     // STEP 4B.5 - ANALYZE API CONTRACTS
     // --------------------------------------------------
@@ -826,76 +1069,128 @@ for (const cycle of circularDependencies) {
     // STEP 4B.75 - ANALYZE REPOSITORY IMPACT
     // --------------------------------------------------
 
-    
-
     console.log("Repository impact entries:", repositoryImpacts.length);
+    // --------------------------------------------------
+// STEP 4C - BUILD FULL REPOSITORY CONTEXT
+// --------------------------------------------------
+
+console.log("Step 4C - Building full repository context...");
+
+const repositoryMetadata = {
+  repository,
+  branch: repositoryBranch,
+  commitSha: repositoryCommitSha,
+  totalFiles: repositoryFiles.length,
+};
+
+const changedFilesContext = files.map((file) => ({
+  path: file.filename,
+  status: file.status,
+  additions: file.additions,
+  deletions: file.deletions,
+  changes: file.changes,
+}));
+
+const fullRepositoryContext = {
+  metadata: repositoryMetadata,
+
+  repositoryFiles,
+
+  pullRequest: {
+    number: prNumber,
+    title: pullRequest.title,
+    branch: repositoryBranch,
+    commitSha: repositoryCommitSha,
+  },
+
+  changedFiles: changedFilesContext,
+
+  relationships: repositoryRelationships,
+
+  dependencyGraph,
+
+  circularDependencies,
+
+  apiContracts,
+
+  repositoryImpacts,
+
+  buildValidation,
+
+  testValidation,
+};
+
+console.log("========================================");
+console.log("FULL REPOSITORY CONTEXT");
+console.log("========================================");
+
+console.log(
+  "Repository:",
+  fullRepositoryContext.metadata.repository,
+);
+
+console.log(
+  "Branch:",
+  fullRepositoryContext.metadata.branch,
+);
+
+console.log(
+  "Commit SHA:",
+  fullRepositoryContext.metadata.commitSha,
+);
+
+console.log(
+  "Repository files:",
+  fullRepositoryContext.repositoryFiles.length,
+);
+
+console.log(
+  "Changed files:",
+  fullRepositoryContext.changedFiles.length,
+);
+
+console.log(
+  "Relationships:",
+  fullRepositoryContext.relationships.length,
+);
+
+console.log(
+  "Dependency graph nodes:",
+  fullRepositoryContext.dependencyGraph.nodes.length,
+);
+
+console.log(
+  "Dependency graph edges:",
+  fullRepositoryContext.dependencyGraph.edges.length,
+);
+
+console.log(
+  "Circular dependencies:",
+  fullRepositoryContext.circularDependencies.length,
+);
+
+console.log(
+  "API contracts:",
+  fullRepositoryContext.apiContracts.length,
+);
+
+console.log(
+  "Repository impacts:",
+  fullRepositoryContext.repositoryImpacts.length,
+);
+
+console.log("========================================");
 
     // --------------------------------------------------
     // STEP 4 - BUILD CODE CONTEXT
     // --------------------------------------------------
 
     console.log("Step 4 - Building code context...");
+    const readableFiles = files.filter(
+  (file) => file.patch,
+);
+   
 
-    const readableFiles = files.filter((file) => file.patch);
-
-    if (readableFiles.length === 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "No readable code changes were found in this Pull Request.",
-        },
-        { status: 400 },
-      );
-    }
-
-    const MAX_TOTAL_CONTEXT = 100000;
-    const MAX_FILE_PATCH = 8000;
-
-    let totalContextLength = 0;
-
-    const contextParts: string[] = [];
-
-    for (const file of readableFiles) {
-      if (!file.patch) {
-        continue;
-      }
-
-      if (totalContextLength >= MAX_TOTAL_CONTEXT) {
-        break;
-      }
-
-      const startingLine = getLineFromPatch(file.patch);
-
-      let patch = file.patch;
-
-      if (patch.length > MAX_FILE_PATCH) {
-        patch =
-          patch.slice(0, MAX_FILE_PATCH) +
-          "\n\n[This file's patch was shortened because it is very large. Do not assume the file is incomplete.]";
-      }
-
-      const fileContext = `
-==================================================
-FILE: ${file.filename}
-STATUS: ${file.status}
-ADDITIONS: ${file.additions}
-DELETIONS: ${file.deletions}
-CHANGES: ${file.changes}
-FIRST CHANGED LINE: ${startingLine}
-==================================================
-
-${patch}
-`;
-
-      if (totalContextLength + fileContext.length > MAX_TOTAL_CONTEXT) {
-        break;
-      }
-
-      contextParts.push(fileContext);
-      totalContextLength += fileContext.length;
-    }
-
-    const limitedCodeContext = contextParts.join("\n");
     // --------------------------------------------------
     // STEP 4C - BUILD REPOSITORY RELATIONSHIP CONTEXT
     // --------------------------------------------------
@@ -903,9 +1198,9 @@ ${patch}
     console.log("Step 4C - Building repository relationship context...");
 
     // Files changed by the Pull Request
-    const changedFileNames = new Set(
-      readableFiles.map((file) => file.filename),
-    );
+    const changedFileNames = new Set<string>(
+  readableFiles.map((file) => file.filename),
+);
 
     // Find files directly connected to the changed files
     const relatedFileNames = new Set<string>();
@@ -944,10 +1239,10 @@ ${patch}
       (impact) => changedFileNames.has(impact.file) && impact.impactScore > 0,
     );
     // ----------------------------------------
-// DEPENDENCY GRAPH CONTEXT
-// ----------------------------------------
+    // DEPENDENCY GRAPH CONTEXT
+    // ----------------------------------------
 
-const dependencyGraphContext = `
+    const dependencyGraphContext = `
 ========================================
 DEPENDENCY GRAPH
 ========================================
@@ -957,21 +1252,13 @@ EDGES: ${dependencyGraph.edges.length}
 
 DEPENDENCY EDGES:
 ${dependencyGraph.edges
-  .map(
-    (edge) =>
-      `${edge.from} --[${edge.type}]--> ${edge.to}`,
-  )
+  .map((edge) => `${edge.from} --[${edge.type}]--> ${edge.to}`)
   .join("\n")}
 
 CIRCULAR DEPENDENCIES:
 ${
   circularDependencies.length > 0
-    ? circularDependencies
-        .map(
-          (cycle) =>
-            cycle.join(" -> "),
-        )
-        .join("\n")
+    ? circularDependencies.map((cycle) => cycle.join(" -> ")).join("\n")
     : "None detected."
 }
 
@@ -983,23 +1270,15 @@ ${
 
     console.log("Step 4D - Selecting impact-aware repository context...");
 
-    const impactAwareContext = selectImpactAwareRepositoryFiles(
-      repositoryFiles,
-      changedFileNames,
-      repositoryImpacts,
-    );
+    const impactAwareContext =
+  selectImpactAwareRepositoryFiles(
+    repositoryFiles,
+    changedFileNames,
+    repositoryImpacts,
+  );
 
-    const relevantRepositoryFiles = impactAwareContext.files;
-
-    console.log(
-      "Impact-aware repository files:",
-      relevantRepositoryFiles.length,
-    );
-
-    console.log(
-      "Impact-aware context characters:",
-      impactAwareContext.totalCharacters,
-    );
+const relevantRepositoryFiles = impactAwareContext.files;
+   
 
     for (const file of relevantRepositoryFiles) {
       console.log(
@@ -1139,7 +1418,28 @@ ${
     // --------------------------------------------------
     // STEP 5 - GEMINI REVIEW
     // --------------------------------------------------
+console.log("========================================");
+console.log("FINAL CONTEXT CHECK");
+console.log("========================================");
 
+console.log(
+  "Changed files being sent:",
+  readableFiles.length,
+);
+
+console.log(
+  "Selected repository files:",
+  relevantRepositoryFiles.length,
+);
+
+console.log(
+  "Repository context characters:",
+  repositoryContext.length,
+);
+
+
+
+console.log("========================================");
     console.log("Step 5 - Sending code to Gemini...");
 
     const prompt = `
@@ -1299,7 +1599,29 @@ test
 If the same issue could belong to multiple categories,
 choose the category that best represents the primary problem.
 
-Prefer fewer accurate findings over many questionable findings.
+# FINDING COMPLETENESS RULE
+
+Review every changed file and every meaningful changed code section.
+
+Do not stop after finding one or two issues.
+
+Report ALL distinct issues that are supported by concrete
+evidence in the changed code.
+
+For each changed file, actively check:
+- Bugs
+- Security
+- Performance
+- Code quality
+- Tests
+- Cross-file/API issues
+
+Do not create duplicate findings for the same root cause.
+
+Do not report speculative or purely stylistic issues.
+
+The goal is to identify every meaningful, evidence-based issue
+in the Pull Request while avoiding false positives.
 ==================================================
 CONTEXT LIMITATION RULE
 ==================================================
@@ -1335,7 +1657,29 @@ Before reporting a finding, ask:
 
 If the answer is uncertain, DO NOT report the finding.
 
-Prefer fewer accurate findings over many questionable findings.
+# FINDING COMPLETENESS RULE
+
+Review every changed file and every meaningful changed code section.
+
+Do not stop after finding one or two issues.
+
+Report ALL distinct issues that are supported by concrete
+evidence in the changed code.
+
+For each changed file, actively check:
+- Bugs
+- Security
+- Performance
+- Code quality
+- Tests
+- Cross-file/API issues
+
+Do not create duplicate findings for the same root cause.
+
+Do not report speculative or purely stylistic issues.
+
+The goal is to identify every meaningful, evidence-based issue
+in the Pull Request while avoiding false positives.
 
 ==================================================
 SEVERITY
@@ -1451,7 +1795,21 @@ If there are no real problems:
 CHANGED CODE
 ==================================================
 
-${limitedCodeContext}
+${impactAwareContext.files
+  .map(
+    (file) => `
+==================================================
+FILE: ${file.path}
+PRIORITY: ${file.priority}
+REASON: ${file.reason}
+
+SOURCE CODE:
+==================================================
+
+${file.content}
+`,
+  )
+  .join("\n")}
 
 ==================================================
 REPOSITORY-LEVEL ANALYSIS
@@ -1637,8 +1995,9 @@ ${repositoryContext}
           },
         ],
         generationConfig: {
-          responseMimeType: "application/json",
-        },
+  temperature: 0,
+  responseMimeType: "application/json",
+},
       }),
     });
 
@@ -1803,81 +2162,75 @@ ${repositoryContext}
 
     const verifiedFindings: ReviewFinding[] = [];
 
-const rejectedFindings: {
-  title: string;
-  file: string;
-  line: number;
-  reason: string;
-}[] = [];
+    const rejectedFindings: {
+      title: string;
+      file: string;
+      line: number;
+      reason: string;
+    }[] = [];
 
-for (const finding of normalizedFindings) {
-  const verification = verifyFinding(finding, files);
+    for (const finding of normalizedFindings) {
+      const verification = verifyFinding(finding, files);
 
-  if (verification.valid) {
-    const repositoryFile = repositoryFiles.find(
-      (file) => file.path === finding.file,
-    );
+      if (verification.valid) {
+        const repositoryFile = repositoryFiles.find(
+          (file) => file.path === finding.file,
+        );
 
-    let code: string[] = [];
-    let codeStartLine = Math.max(1, finding.line - 5);
+        let code: string[] = [];
+        let codeStartLine = Math.max(1, finding.line - 5);
 
-    if (repositoryFile?.content) {
-      const sourceLines = repositoryFile.content.split(/\r?\n/);
+        if (repositoryFile?.content) {
+          const sourceLines = repositoryFile.content.split(/\r?\n/);
 
-      const contextBefore = 5;
-      const contextAfter = 5;
+          const contextBefore = 5;
+          const contextAfter = 5;
 
-      const startLine = Math.max(
-        1,
-        finding.line - contextBefore,
-      );
+          const startLine = Math.max(1, finding.line - contextBefore);
 
-      const endLine = Math.min(
-        sourceLines.length,
-        finding.line + contextAfter,
-      );
+          const endLine = Math.min(
+            sourceLines.length,
+            finding.line + contextAfter,
+          );
 
-      code = sourceLines.slice(
-        startLine - 1,
-        endLine,
-      );
+          code = sourceLines.slice(startLine - 1, endLine);
 
-      codeStartLine = startLine;
+          codeStartLine = startLine;
+        }
+
+        verifiedFindings.push({
+          ...finding,
+
+          description: finding.problem,
+
+          impact: finding.why_it_matters,
+
+          // REAL SOURCE CODE FROM THE REPOSITORY
+          code,
+
+          // FIRST LINE NUMBER OF THE DISPLAYED CODE
+          codeStartLine,
+
+          // KEEP AI FIX SEPARATE
+          suggested_fix: finding.suggested_fix,
+        });
+
+        console.log(
+          `Verified finding: ${finding.title} (${finding.file}:${finding.line})`,
+        );
+      } else {
+        rejectedFindings.push({
+          title: finding.title,
+          file: finding.file,
+          line: finding.line,
+          reason: verification.reason,
+        });
+
+        console.log(
+          `Rejected finding: ${finding.title} - ${verification.reason}`,
+        );
+      }
     }
-
-    verifiedFindings.push({
-      ...finding,
-
-      description: finding.problem,
-
-      impact: finding.why_it_matters,
-
-      // REAL SOURCE CODE FROM THE REPOSITORY
-      code,
-
-      // FIRST LINE NUMBER OF THE DISPLAYED CODE
-      codeStartLine,
-
-      // KEEP AI FIX SEPARATE
-      suggested_fix: finding.suggested_fix,
-    });
-
-    console.log(
-      `Verified finding: ${finding.title} (${finding.file}:${finding.line})`,
-    );
-  } else {
-    rejectedFindings.push({
-      title: finding.title,
-      file: finding.file,
-      line: finding.line,
-      reason: verification.reason,
-    });
-
-    console.log(
-      `Rejected finding: ${finding.title} - ${verification.reason}`,
-    );
-  }
-}
     review.findings = verifiedFindings;
 
     console.log("Gemini findings:", normalizedFindings.length);
@@ -1937,7 +2290,21 @@ Do NOT create new findings.
 CHANGED CODE
 ==================================================
 
-${limitedCodeContext}
+${impactAwareContext.files
+  .map(
+    (file) => `
+==================================================
+FILE: ${file.path}
+PRIORITY: ${file.priority}
+REASON: ${file.reason}
+
+SOURCE CODE:
+==================================================
+
+${file.content}
+`,
+  )
+  .join("\n")}
 
 ==================================================
 FINDINGS TO VERIFY
@@ -2024,29 +2391,37 @@ Do not create additional findings.
 
               const verificationResult = JSON.parse(cleanedVerification);
 
-              const verifiedFindings = Array.isArray(
+              const verificationResults = Array.isArray(
                 verificationResult?.verifiedFindings,
               )
                 ? verificationResult.verifiedFindings
                 : [];
 
-              const originalFindings = review.findings;
+              const geminiVerifiedFindings = review.findings.filter(
+                (_finding, index) => {
+                  const result = verificationResults.find(
+                    (item: any) => item?.index === index,
+                  );
 
-              const rejectedFindings = verifiedFindings.filter(
+                  return result?.verified === true;
+                },
+              );
+
+              const geminiRejectedFindings = verificationResults.filter(
                 (item: any) => item?.verified === false,
               );
 
-              review.findings = originalFindings.filter((_finding, index) => {
-                const result = verifiedFindings.find(
-                  (item: any) => item?.index === index,
-                );
+              review.findings = geminiVerifiedFindings;
 
-                return result?.verified === true;
-              });
+              console.log(
+                "Gemini verified findings:",
+                geminiVerifiedFindings.length,
+              );
 
-              console.log("Verified findings:", review.findings.length);
-
-              console.log("Rejected findings:", rejectedFindings.length);
+              console.log(
+                "Gemini rejected findings:",
+                geminiRejectedFindings.length,
+              );
             } catch (verificationParseError) {
               console.error(
                 "Could not parse verification response:",
@@ -2084,14 +2459,13 @@ Do not create additional findings.
       githubToken,
       review.summary,
     );
-
     console.log("GitHub review result:", githubReview);
 
     // --------------------------------------------------
     // STEP 10 - RETURN RESULT
     // --------------------------------------------------
 
-    console.log("Findings:", review.findings.length);
+    console.log("Findings:", review.findings?.length ?? 0);
 
     console.log("Risk:", review.riskLevel);
 
@@ -2101,7 +2475,7 @@ Do not create additional findings.
       success: true,
 
       repository,
-       dependencyGraph: {
+      dependencyGraph: {
         nodes: dependencyGraph.nodes,
         edges: dependencyGraph.edges,
         circularDependencies,
@@ -2144,7 +2518,6 @@ Do not create additional findings.
       repositoryImpacts,
       buildValidation,
       testValidation,
-
     });
   } catch (error) {
     console.error("CODE REVIEW ROUTE ERROR:", error);

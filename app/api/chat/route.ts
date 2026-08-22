@@ -11,7 +11,7 @@ export async function POST(req: Request) {
   const lastMessage = messages[messages.length - 1];
 
   const question =
-    lastMessage.parts
+    lastMessage?.parts
       ?.filter((part) => part.type === "text")
       .map((part) => part.text)
       .join(" ") ?? "";

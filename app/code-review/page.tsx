@@ -1,20 +1,17 @@
 "use client";
-import Link from "next/link";
+
 import { useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-
-import FindingDetailPanel from "@/components/code-review/FindingDetailPanel";
+import { useRouter } from "next/navigation";
 import DependencyGraph from "@/components/code-review/DependencyGraph";
 
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  CircleDot,
-  Code2,
   ExternalLink,
   File,
   FileCode2,
@@ -24,32 +21,33 @@ import {
   GitPullRequest,
   Info,
   Layers3,
-  Maximize2,
-  MessageSquare,
-  Search,
-  ShieldCheck,
-  ThumbsUp,
+  Network,
+  X,
   XCircle,
 } from "lucide-react";
 
 type Severity = "critical" | "high" | "medium" | "low";
 
 type Finding = {
-  severity?: Severity;
+  severity: "critical" | "high" | "medium" | "low";
   category?: string;
   file?: string;
   line?: number;
   title?: string;
+
   problem?: string;
   description?: string;
+
   why_it_matters?: string;
   impact?: string;
+
   suggestion?: string;
   suggested_fix?: string;
-  code?: string[] | string;
+
+  // Add these
+  code?: string[];
   codeStartLine?: number;
 };
-
 type ChangeGroup = {
   name: string;
   files: string[];
@@ -67,7 +65,7 @@ type PullRequest = {
 };
 
 type BuildValidation = {
-  status: "passed" | "failed";
+  status: "passed" | "failed" | "skipped";
   command: string;
   durationMs: number;
   output?: string;
@@ -94,22 +92,22 @@ type RepositoryImpact = {
   reasons: string[];
 };
 
-type DependencyEdge = {
-  from: string;
-  to: string;
-  type: string;
-};
-
 type DependencyGraphData = {
-  nodes: unknown[];
-  edges: DependencyEdge[];
+  nodes: {
+    id: string;
+    type: string;
+  }[];
+
+  edges: {
+    from: string;
+    to: string;
+    type: string;
+    details?: string;
+  }[];
+
   circularDependencies: string[][];
 };
-type ReviewCheck = {
-  name: string;
-  status: string;
-  message?: string;
-}; 
+
 type ReviewData = {
   summary?: string;
   riskLevel?: Severity;
@@ -118,26 +116,23 @@ type ReviewData = {
   findings?: Finding[];
   positivePoints?: string[];
   groups?: ChangeGroup[];
-
-  checks?: ReviewCheck[];
-
-  analysis?: {
-    bugs?: boolean;
-    security?: boolean;
-    performance?: boolean;
-    codeQuality?: boolean;
-    tests?: boolean;
-  };
 };
 
 type ReviewResult = {
   success?: boolean;
+
   repository?: string;
+
   pr?: PullRequest;
+
   review?: ReviewData;
+
   repositoryImpacts?: RepositoryImpact[];
+
   dependencyGraph?: DependencyGraphData;
+
   buildValidation?: BuildValidation;
+
   testValidation?: TestValidation;
 };
 
@@ -148,82 +143,7 @@ type TreeNode = {
   children: TreeNode[];
 };
 
-type Status =
-  | "idle"
-  | "loading"
-  | "completed"
-  | "error";
-
-function severityRank(severity?: Severity) {
-  switch (severity) {
-    case "critical":
-      return 4;
-    case "high":
-      return 3;
-    case "medium":
-      return 2;
-    case "low":
-      return 1;
-    default:
-      return 0;
-  }
-}
-
-function severityStyles(severity?: Severity) {
-  switch (severity) {
-    case "critical":
-      return "border-red-500/20 bg-red-500/10 text-red-400";
-
-    case "high":
-      return "border-orange-500/20 bg-orange-500/10 text-orange-400";
-
-    case "medium":
-      return "border-yellow-500/20 bg-yellow-500/10 text-yellow-400";
-
-    default:
-      return "border-blue-500/20 bg-blue-500/10 text-blue-400";
-  }
-}
-
-function severityDot(severity?: Severity) {
-  switch (severity) {
-    case "critical":
-      return "bg-red-500";
-
-    case "high":
-      return "bg-orange-500";
-
-    case "medium":
-      return "bg-yellow-400";
-
-    default:
-      return "bg-blue-400";
-  }
-}
-
-function riskClasses(level?: Severity) {
-  switch (level) {
-    case "critical":
-      return "border-red-500/30 bg-red-500/10 text-red-300";
-
-    case "high":
-      return "border-orange-500/30 bg-orange-500/10 text-orange-300";
-
-    case "medium":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-300";
-
-    default:
-      return "border-blue-500/30 bg-blue-500/10 text-blue-300";
-  }
-}
-
-function formatDuration(durationMs?: number) {
-  if (!durationMs) {
-    return "0.0s";
-  }
-
-  return `${(durationMs / 1000).toFixed(1)}s`;
-}
+type Status = "idle" | "loading" | "completed" | "error";
 
 function buildTree(files: string[]): TreeNode[] {
   const root: TreeNode[] = [];
@@ -235,15 +155,11 @@ function buildTree(files: string[]): TreeNode[] {
     let currentPath = "";
 
     segments.forEach((segment, index) => {
-      currentPath = currentPath
-        ? `${currentPath}/${segment}`
-        : segment;
+      currentPath = currentPath ? `${currentPath}/${segment}` : segment;
 
       const isFile = index === segments.length - 1;
 
-      let existing = currentLevel.find(
-        (node) => node.name === segment,
-      );
+      let existing = currentLevel.find((node) => node.name === segment);
 
       if (!existing) {
         existing = {
@@ -278,22 +194,34 @@ function buildTree(files: string[]): TreeNode[] {
 
   return root;
 }
+
 function TreeItem({
   node,
   depth,
-  findingCounts,
   selectedFile,
   onSelectFile,
+  findingCounts,
 }: {
   node: TreeNode;
   depth: number;
-  findingCounts: Map<string, number>;
   selectedFile: string | null;
   onSelectFile: (path: string) => void;
+  findingCounts: Record<string, number>;
 }) {
   const [open, setOpen] = useState(true);
+  function getNodeFindingCount(currentNode: TreeNode): number {
+    if (currentNode.type === "file") {
+      return findingCounts[currentNode.path] || 0;
+    }
 
-  const count = findingCounts.get(node.path) || 0;
+    return currentNode.children.reduce(
+      (total, child) => total + getNodeFindingCount(child),
+      0,
+    );
+  }
+
+  const nodeFindingCount =
+    node.type === "file" ? findingCounts[node.path] || 0 : 0;
 
   if (node.type === "folder") {
     return (
@@ -302,7 +230,9 @@ function TreeItem({
           type="button"
           onClick={() => setOpen((current) => !current)}
           className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs text-slate-400 transition hover:bg-white/[0.04]"
-          style={{ paddingLeft: `${depth * 14 + 8}px` }}
+          style={{
+            paddingLeft: `${depth * 14 + 8}px`,
+          }}
         >
           {open ? (
             <ChevronDown size={12} className="shrink-0" />
@@ -311,15 +241,9 @@ function TreeItem({
           )}
 
           {open ? (
-            <FolderOpen
-              size={14}
-              className="shrink-0 text-amber-400"
-            />
+            <FolderOpen size={13} className="shrink-0 text-slate-500" />
           ) : (
-            <Folder
-              size={14}
-              className="shrink-0 text-slate-500"
-            />
+            <Folder size={13} className="shrink-0 text-slate-500" />
           )}
 
           <span className="truncate">{node.name}</span>
@@ -332,9 +256,9 @@ function TreeItem({
                 key={child.path}
                 node={child}
                 depth={depth + 1}
-                findingCounts={findingCounts}
                 selectedFile={selectedFile}
                 onSelectFile={onSelectFile}
+                findingCounts={findingCounts}
               />
             ))}
           </div>
@@ -349,41 +273,116 @@ function TreeItem({
     <button
       type="button"
       onClick={() => onSelectFile(node.path)}
-      className={`flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs transition ${
+      className={`relative flex w-full items-center gap-1.5 rounded-r-md px-2 py-2 text-left text-xs transition ${
         isSelected
-          ? "bg-amber-500/10 text-amber-300"
-          : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
+          ? "border-l-2 border-amber-400 bg-amber-500/15 text-amber-300 shadow-[inset_0_0_20px_rgba(245,158,11,0.08)]"
+          : "border-l-2 border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
       }`}
-      style={{ paddingLeft: `${depth * 14 + 26}px` }}
+      style={{
+        paddingLeft: `${depth * 14 + 26}px`,
+      }}
     >
       <File size={13} className="shrink-0" />
 
       <span className="truncate font-mono">{node.name}</span>
 
-      {count > 0 && (
-        <span className="ml-auto flex shrink-0 items-center justify-center rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[10px] text-slate-300">
-          {count}
+      {nodeFindingCount > 0 && (
+        <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-md border border-orange-500/20 bg-orange-500/10 px-1.5 text-[10px] font-semibold text-orange-300">
+          {nodeFindingCount}
         </span>
       )}
     </button>
   );
 }
+
+function riskClasses(level?: Severity) {
+  switch (level) {
+    case "critical":
+      return "border-red-500/30 bg-red-500/10 text-red-400";
+
+    case "high":
+      return "border-orange-500/30 bg-orange-500/10 text-orange-400";
+
+    case "medium":
+      return "border-yellow-500/30 bg-yellow-500/10 text-yellow-400";
+
+    case "low":
+      return "border-blue-500/30 bg-blue-500/10 text-blue-400";
+
+    default:
+      return "border-zinc-700 bg-zinc-800 text-zinc-300";
+  }
+}
+
+function impactClasses(level?: string) {
+  switch (level?.toLowerCase()) {
+    case "critical":
+      return "border-red-500/30 bg-red-500/10 text-red-400";
+
+    case "high":
+      return "border-orange-500/30 bg-orange-500/10 text-orange-400";
+
+    case "medium":
+      return "border-yellow-500/30 bg-yellow-500/10 text-yellow-400";
+
+    case "low":
+      return "border-blue-500/30 bg-blue-500/10 text-blue-400";
+
+    default:
+      return "border-zinc-700 bg-zinc-800 text-zinc-300";
+  }
+}
+
+function formatDuration(durationMs?: number) {
+  if (!durationMs) {
+    return "0.0s";
+  }
+
+  if (durationMs < 1000) {
+    return `${durationMs}ms`;
+  }
+
+  return `${(durationMs / 1000).toFixed(1)}s`;
+}
 export default function CodeReviewPage() {
+  const router = useRouter();
+
   const resultsRef = useRef<HTMLDivElement>(null);
+  const [fileContent, setFileContent] = useState<string>("");
+  const [fileLoading, setFileLoading] = useState(false);
 
   const [status, setStatus] = useState<Status>("idle");
 
   const [repository, setRepository] = useState("");
+
   const [prNumber, setPrNumber] = useState("");
 
   const [review, setReview] = useState<ReviewResult | null>(null);
 
+  const [error, setError] = useState("");
+
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [showGraph, setShowGraph] = useState(false);
 
-  const [selectedFinding, setSelectedFinding] =
-    useState<Finding | null>(null);
+  const [reviewedFilesPhase, setReviewedFilesPhase] = useState<
+    "idle" | "bursting" | "tree"
+  >("idle");
+  useEffect(() => {
+    const savedReview = sessionStorage.getItem("code-review-result");
 
-  const [showReviewedFiles, setShowReviewedFiles] = useState(false);
+    if (savedReview) {
+      try {
+        const parsedReview = JSON.parse(savedReview) as ReviewResult;
+
+        setReview(parsedReview);
+        setStatus("completed");
+      } catch (error) {
+        console.error("Failed to restore previous review:", error);
+
+        sessionStorage.removeItem("code-review-result");
+      }
+    }
+  }, []);
 
   const normalizedReview = useMemo<ReviewData>(() => {
     return review?.review || {};
@@ -391,20 +390,46 @@ export default function CodeReviewPage() {
 
   const pr = review?.pr;
 
-  const findings = useMemo(() => {
-    return normalizedReview.findings || [];
-  }, [normalizedReview]);
+  const findings = normalizedReview.findings || [];
+  const findingCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
 
-  const positives = useMemo(() => {
-    return normalizedReview.positivePoints || [];
-  }, [normalizedReview]);
+    for (const finding of findings) {
+      if (!finding.file) {
+        continue;
+      }
 
-  const repositoryImpacts = useMemo(() => {
-    return review?.repositoryImpacts || [];
-  }, [review]);
+      const normalizedPath = finding.file
+        .replace(/^\.?\//, "")
+        .replace(/\\/g, "/");
+
+      counts[normalizedPath] = (counts[normalizedPath] || 0) + 1;
+    }
+
+    return counts;
+  }, [findings]);
+
+  const repositoryImpacts = review?.repositoryImpacts || [];
 
   const dependencyGraph = review?.dependencyGraph;
 
+  const buildValidation = review?.buildValidation;
+
+  const testValidation = review?.testValidation;
+
+  /*
+    ALL FILES
+
+    Files are collected from:
+    1. Change groups
+    2. Findings
+
+    Findings are ONLY used to collect
+    missing file names.
+
+    NO FINDINGS ARE DISPLAYED
+    IN THE ALL FILES SECTION.
+  */
   const allFiles = useMemo(() => {
     const files = new Set<string>();
 
@@ -420,125 +445,151 @@ export default function CodeReviewPage() {
       }
     }
 
-    return Array.from(files);
+    return Array.from(files).sort();
   }, [normalizedReview.groups, findings]);
-
-  const findingCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-
-    for (const finding of findings) {
-      if (!finding.file) {
-        continue;
-      }
-
-      counts.set(
-        finding.file,
-        (counts.get(finding.file) || 0) + 1,
-      );
-    }
-
-    return counts;
-  }, [findings]);
 
   const tree = useMemo(() => {
     return buildTree(allFiles);
   }, [allFiles]);
 
-  const fileFindings = useMemo(() => {
+  const counts = useMemo(() => {
+    return {
+      critical: findings.filter((finding) => finding.severity === "critical")
+        .length,
+
+      high: findings.filter((finding) => finding.severity === "high").length,
+
+      medium: findings.filter((finding) => finding.severity === "medium")
+        .length,
+
+      low: findings.filter((finding) => finding.severity === "low").length,
+    };
+  }, [findings]);
+  const normalizeFilePath = (path?: string) => {
+    if (!path) return "";
+
+    return path
+      .replace(/`/g, "")
+      .replace(/\\/g, "/")
+      .replace(/^\/+/, "")
+      .replace(/^\.\/+/, "")
+      .trim()
+      .toLowerCase();
+  };
+
+  const selectedFileFindings = useMemo(() => {
     if (!selectedFile) {
       return [];
     }
 
-    return findings
-      .filter((finding) => finding.file === selectedFile)
-      .sort(
-        (a, b) =>
-          severityRank(b.severity) -
-          severityRank(a.severity),
+    const normalizedSelectedFile = normalizeFilePath(selectedFile);
+
+    return findings.filter((finding) => {
+      const normalizedFindingFile = normalizeFilePath(finding.file);
+
+      if (!normalizedFindingFile) {
+        return false;
+      }
+
+      return (
+        normalizedFindingFile === normalizedSelectedFile ||
+        normalizedFindingFile.endsWith(`/${normalizedSelectedFile}`) ||
+        normalizedSelectedFile.endsWith(`/${normalizedFindingFile}`) ||
+        normalizedFindingFile.endsWith(normalizedSelectedFile)
       );
-  }, [findings, selectedFile]);
+    });
+  }, [selectedFile, findings]);
 
-  const counts = useMemo(() => {
-    return {
-      critical: findings.filter(
-        (finding) => finding.severity === "critical",
-      ).length,
+  const totalFiles = pr?.changedFiles || allFiles.length;
 
-      high: findings.filter(
-        (finding) => finding.severity === "high",
-      ).length,
+  const relationCount = dependencyGraph?.edges.length || 0;
 
-      medium: findings.filter(
-        (finding) => finding.severity === "medium",
-      ).length,
+  function handleReviewedFilesClick() {
+    if (reviewedFilesPhase !== "idle") {
+      return;
+    }
 
-      low: findings.filter(
-        (finding) => finding.severity === "low",
-      ).length,
-    };
-  }, [findings]);
+    setReviewedFilesPhase("bursting");
+
+    setTimeout(() => {
+      setReviewedFilesPhase("tree");
+    }, 900);
+  }
+
+  function getGitHubFileUrl(filePath: string, line?: number) {
+    if (!pr?.url) {
+      return "";
+    }
+
+    const branch = pr.headSha || "main";
+
+    const repositoryUrl = pr.url.replace(/\/pull\/\d+$/, "");
+
+    const lineHash = line ? `#L${line}` : "";
+
+    return `${repositoryUrl}/blob/${branch}/${filePath}${lineHash}`;
+  }
 
   function handleSelectFile(path: string) {
+    console.log("SELECTED FILE:", path);
+
+    console.log(
+      "ALL FINDING FILES:",
+      findings.map((finding) => ({
+        file: finding.file,
+        title: finding.title,
+        severity: finding.severity,
+      })),
+    );
+
     setSelectedFile(path);
-
-    const findingsForFile = findings
-      .filter((finding) => finding.file === path)
-      .sort(
-        (a, b) =>
-          severityRank(b.severity) -
-          severityRank(a.severity),
-      );
-
-    setSelectedFinding(findingsForFile[0] || null);
   }
 
-  function openReviewedFiles() {
-    setShowReviewedFiles(true);
-
-    if (!selectedFile && allFiles.length > 0) {
-      handleSelectFile(allFiles[0]);
+  async function handleStartReview() {
+    if (!repository.trim()) {
+      setError("Enter a GitHub repository.");
+      return;
     }
-  }
 
-  function closeReviewedFiles() {
-    setShowReviewedFiles(false);
-  }
-    async function handleReview() {
-    if (!repository.trim() || !prNumber.trim()) {
+    if (!prNumber.trim()) {
+      setError("Enter a pull request number.");
       return;
     }
 
     try {
+      setError("");
       setStatus("loading");
       setReview(null);
       setSelectedFile(null);
-      setSelectedFinding(null);
-      setShowReviewedFiles(false);
+      setReviewedFilesPhase("idle");
 
       const response = await fetch("/api/code-review", {
         method: "POST",
+
         headers: {
           "Content-Type": "application/json",
         },
+
         body: JSON.stringify({
           repository: repository.trim(),
           prNumber: Number(prNumber),
         }),
       });
 
-      const result = await response.json();
+      const data = (await response.json()) as ReviewResult;
 
       if (!response.ok) {
-        throw new Error(result?.error || "Failed to review pull request.");
+        throw new Error(
+          (data as { error?: string }).error ||
+            "Failed to review pull request.",
+        );
       }
 
-      setReview(result);
-      setStatus("completed");
+      setReview(data);
 
-      sessionStorage.setItem(
-        "code-review-result",
-        JSON.stringify(result),
-      );
+      sessionStorage.setItem("code-review-result", JSON.stringify(data));
+
+      setStatus("completed");
 
       setTimeout(() => {
         resultsRef.current?.scrollIntoView({
@@ -546,39 +597,35 @@ export default function CodeReviewPage() {
           block: "start",
         });
       }, 100);
-    } catch (error) {
-      console.error(error);
+    } catch (err) {
       setStatus("error");
+
+      setError(err instanceof Error ? err.message : "Something went wrong.");
     }
   }
 
   return (
-    <main className="min-h-screen bg-[#080d15] text-white">
-      <div className="mx-auto max-w-[1500px] px-6 py-8">
+    <div className="min-h-screen bg-[#090d14] text-slate-200">
+      <main className="mx-auto max-w-[1700px] px-5 py-10">
         {/* PAGE HEADER */}
-        <div className="mb-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
-              <GitPullRequest
-                size={21}
-                className="text-emerald-400"
-              />
-            </div>
 
-            <div>
-              <h1 className="text-xl font-semibold text-white">
-                Code Review
-              </h1>
+        <div className="mb-8 flex items-center gap-4">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/[0.08]">
+            <GitPullRequest size={22} className="text-emerald-400" />
+          </div>
 
-              <p className="mt-1 text-sm text-slate-500">
-                Review GitHub pull requests using AI analysis.
-              </p>
-            </div>
+          <div>
+            <h1 className="text-2xl font-semibold text-white">Code Review</h1>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Review GitHub pull requests using AI analysis.
+            </p>
           </div>
         </div>
 
         {/* REVIEW FORM */}
-        <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+
+        <section className="rounded-2xl border border-white/[0.08] bg-[#0d121b]">
           <div className="border-b border-white/[0.07] p-5">
             <h2 className="text-sm font-semibold text-white">
               Review a Pull Request
@@ -589,93 +636,78 @@ export default function CodeReviewPage() {
             </p>
           </div>
 
-          <div className="grid gap-4 p-5 lg:grid-cols-[1fr_180px_auto]">
+          <div className="grid gap-4 p-5 lg:grid-cols-[1fr_200px_auto]">
             <div>
-              <label className="mb-2 block text-xs font-medium text-slate-400">
+              <label className="mb-2 block text-xs text-slate-400">
                 Repository
               </label>
 
               <input
                 value={repository}
-                onChange={(e) => setRepository(e.target.value)}
+                onChange={(event) => setRepository(event.target.value)}
                 placeholder="owner/repository"
-                className="h-11 w-full rounded-md border border-white/10 bg-[#080c12] px-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-500/40"
+                className="w-full rounded-lg border border-white/[0.08] bg-[#090d14] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-emerald-500/40"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-xs font-medium text-slate-400">
+              <label className="mb-2 block text-xs text-slate-400">
                 PR Number
               </label>
 
               <input
                 value={prNumber}
-                onChange={(e) => setPrNumber(e.target.value)}
-                placeholder="123"
+                onChange={(event) => setPrNumber(event.target.value)}
+                placeholder="1"
                 type="number"
-                min="1"
-                className="h-11 w-full rounded-md border border-white/10 bg-[#080c12] px-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-500/40"
+                className="w-full rounded-lg border border-white/[0.08] bg-[#090d14] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-emerald-500/40"
               />
             </div>
 
-            <div className="flex items-end">
-              <button
-                type="button"
-                onClick={handleReview}
-                disabled={
-                  status === "loading" ||
-                  !repository.trim() ||
-                  !prNumber.trim()
-                }
-                className="h-11 w-full rounded-md border border-emerald-500/20 bg-emerald-500/10 px-5 text-sm font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50 lg:w-auto"
-              >
-                {status === "loading"
-                  ? "Reviewing..."
-                  : "Start Review"}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleStartReview}
+              disabled={status === "loading"}
+              className="self-end rounded-lg border border-emerald-500/20 bg-emerald-500/[0.1] px-6 py-3 text-sm font-semibold text-emerald-300 transition hover:bg-emerald-500/[0.16] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {status === "loading" ? "Reviewing..." : "Start Review"}
+            </button>
           </div>
 
-          {status === "error" && (
-            <div className="border-t border-red-500/15 bg-red-500/[0.04] px-5 py-4">
-              <div className="flex items-center gap-2 text-xs text-red-300">
-                <XCircle size={14} />
-                Review failed. Please check the repository and PR number.
-              </div>
+          {error && (
+            <div className="mx-5 mb-5 rounded-lg border border-red-500/20 bg-red-500/[0.06] px-4 py-3 text-sm text-red-300">
+              {error}
             </div>
           )}
         </section>
 
-        {/* RESULTS START */}
-        {review && status === "completed" && (
-          <div ref={resultsRef} className="mt-8 space-y-5">
-            {/* PR HEADER */}
-            <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+        {/* RESULTS */}
+
+        {review && (
+          <div ref={resultsRef} className="mt-9 space-y-6">
+            {/* REVIEW SUMMARY */}
+
+            <section className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0d121b]">
               <div className="flex flex-col gap-5 border-b border-white/[0.07] p-5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex items-start gap-4">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10">
-                    <GitPullRequest
-                      size={19}
-                      className="text-emerald-400"
-                    />
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/[0.08]">
+                    <GitPullRequest size={20} className="text-emerald-400" />
                   </div>
 
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-3">
                       <h2 className="text-lg font-semibold text-white">
-                        {pr?.title || "Pull request review"}
+                        {pr?.title || "Code review"}
                       </h2>
 
-                      <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                      <span className="rounded-full border border-emerald-500/20 bg-emerald-500/[0.08] px-2.5 py-1 text-xs font-medium text-emerald-300">
                         {pr?.state || "open"}
                       </span>
                     </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span>
-                        {pr?.repository ||
-                          review.repository ||
-                          repository}
+                        {pr?.repository || review.repository || repository}
                       </span>
 
                       <span>•</span>
@@ -685,80 +717,73 @@ export default function CodeReviewPage() {
                       {pr?.author && (
                         <>
                           <span>•</span>
+
                           <span>opened by {pr.author}</span>
                         </>
                       )}
 
-                      {pr?.changedFiles && (
-                        <>
-                          <span>•</span>
-                          <span>
-                            {pr.changedFiles} files changed
-                          </span>
-                        </>
-                      )}
+                      <span>•</span>
+
+                      <span>{totalFiles} files changed</span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3">
                   {pr?.url && (
                     <a
                       href={pr.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/[0.05] hover:text-white"
+                      className="flex items-center gap-2 rounded-lg border border-white/[0.1] px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.05]"
                     >
-                      <ExternalLink size={13} />
+                      <ExternalLink size={14} />
                       Open GitHub
                     </a>
                   )}
 
-                  <div
-                    className={`rounded-md border px-3 py-2 text-xs font-semibold ${riskClasses(
+                  <span
+                    className={`rounded-lg border px-4 py-2.5 text-xs font-semibold ${riskClasses(
                       normalizedReview.riskLevel,
                     )}`}
                   >
                     {(normalizedReview.riskLevel || "medium").toUpperCase()}{" "}
                     RISK
-                  </div>
+                  </span>
                 </div>
               </div>
 
-              {/* FINDING COUNTS */}
-              <div className="grid grid-cols-2 border-b border-white/[0.07] sm:grid-cols-4">
-                <div className="border-r border-white/[0.07] p-4">
-                  <p className="text-[11px] text-slate-500">
-                    Critical
-                  </p>
-                  <p className="mt-1 text-lg font-semibold text-red-300">
+              {/* COUNTS */}
+
+              <div className="grid grid-cols-2 border-b border-white/[0.07] lg:grid-cols-4">
+                <div className="border-b border-r border-white/[0.07] p-5 lg:border-b-0">
+                  <p className="text-xs text-slate-500">Critical</p>
+
+                  <p className="mt-2 text-2xl font-semibold text-red-300">
                     {counts.critical}
                   </p>
                 </div>
 
-                <div className="border-r border-white/[0.07] p-4">
-                  <p className="text-[11px] text-slate-500">
-                    High
-                  </p>
-                  <p className="mt-1 text-lg font-semibold text-orange-300">
+                <div className="border-b border-white/[0.07] p-5 lg:border-b-0 lg:border-r">
+                  <p className="text-xs text-slate-500">High</p>
+
+                  <p className="mt-2 text-2xl font-semibold text-orange-300">
                     {counts.high}
                   </p>
                 </div>
 
-                <div className="border-r border-white/[0.07] p-4">
-                  <p className="text-[11px] text-slate-500">
-                    Medium
-                  </p>
-                  <p className="mt-1 text-lg font-semibold text-amber-300">
+                <div className="border-r border-white/[0.07] p-5">
+                  <p className="text-xs text-slate-500">Medium</p>
+
+                  <p className="mt-2 text-2xl font-semibold text-yellow-300">
                     {counts.medium}
                   </p>
                 </div>
 
-                <div className="p-4">
-                  <p className="text-[11px] text-slate-500">
-                    Low
-                  </p>
-                  <p className="mt-1 text-lg font-semibold text-blue-300">
+                <div className="p-5">
+                  <p className="text-xs text-slate-500">Low</p>
+
+                  <p className="mt-2 text-2xl font-semibold text-blue-300">
                     {counts.low}
                   </p>
                 </div>
@@ -769,168 +794,131 @@ export default function CodeReviewPage() {
                   Summary
                 </p>
 
-                <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-300">
+                <p className="mt-3 max-w-5xl text-sm leading-7 text-slate-300">
                   {normalizedReview.summary ||
                     "The pull request was reviewed successfully."}
                 </p>
               </div>
             </section>
-                        {/* BUILD AND TEST VALIDATION */}
-            <div className="grid gap-5 lg:grid-cols-2">
-              <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
-                <div className="flex items-center gap-3 border-b border-white/[0.07] p-5">
-                  {review.buildValidation?.status === "passed" ? (
-                    <CheckCircle2
-                      size={18}
-                      className="text-emerald-400"
-                    />
-                  ) : (
-                    <XCircle
-                      size={18}
-                      className="text-red-400"
-                    />
-                  )}
 
-                  <div>
-                    <h2 className="text-sm font-semibold text-white">
-                      Build Validation
-                    </h2>
+            {/* BUILD + TEST */}
 
-                    <p className="mt-1 text-xs text-slate-500">
-                      Build status and validation results.
-                    </p>
-                  </div>
-                </div>
+            <div className="grid gap-6 lg:grid-cols-2">
+              {/* BUILD */}
 
-                <div className="p-5">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                        review.buildValidation?.status === "passed"
-                          ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
-                          : "border-red-500/20 bg-red-500/10 text-red-300"
-                      }`}
-                    >
-                      {review.buildValidation?.status === "passed"
-                        ? "Passed"
-                        : "Failed"}
-                    </span>
+              {buildValidation && (
+                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+                  <div className="flex items-start gap-3 border-b border-white/[0.07] p-5">
+                    {buildValidation.status === "passed" ? (
+                      <CheckCircle2 size={20} className="text-emerald-400" />
+                    ) : (
+                      <XCircle size={20} className="text-red-400" />
+                    )}
 
-                    <span className="text-xs text-slate-500">
-                      {formatDuration(
-                        review.buildValidation?.durationMs,
-                      )}
-                    </span>
-                  </div>
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Build Validation
+                      </h2>
 
-                  {review.buildValidation?.command && (
-                    <div className="mt-4 rounded-lg border border-white/[0.06] bg-[#080d15] p-3">
-                      <p className="font-mono text-xs text-slate-400">
-                        $ {review.buildValidation.command}
+                      <p className="mt-1 text-xs text-slate-500">
+                        Build status and validation results.
                       </p>
                     </div>
-                  )}
-
-                  {(review.buildValidation?.error ||
-                    review.buildValidation?.output) && (
-                    <pre className="mt-3 max-h-40 overflow-auto rounded-lg border border-white/[0.06] bg-[#080d15] p-3 text-[11px] leading-5 text-slate-500">
-                      {review.buildValidation.error ||
-                        review.buildValidation.output}
-                    </pre>
-                  )}
-                </div>
-              </section>
-
-              <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
-                <div className="flex items-center gap-3 border-b border-white/[0.07] p-5">
-                  {review.testValidation?.status === "passed" ? (
-                    <CheckCircle2
-                      size={18}
-                      className="text-emerald-400"
-                    />
-                  ) : review.testValidation?.status === "skipped" ? (
-                    <Info
-                      size={18}
-                      className="text-slate-400"
-                    />
-                  ) : (
-                    <XCircle
-                      size={18}
-                      className="text-red-400"
-                    />
-                  )}
-
-                  <div>
-                    <h2 className="text-sm font-semibold text-white">
-                      Test Validation
-                    </h2>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      Automated test execution results.
-                    </p>
                   </div>
-                </div>
 
-                <div className="p-5">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                        review.testValidation?.status === "passed"
-                          ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
-                          : review.testValidation?.status === "skipped"
-                            ? "border-white/[0.08] bg-white/[0.04] text-slate-400"
+                  <div className="p-5">
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`rounded-md border px-3 py-1 text-xs font-medium ${
+                          buildValidation.status === "passed"
+                            ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
                             : "border-red-500/20 bg-red-500/10 text-red-300"
-                      }`}
-                    >
-                      {(review.testValidation?.status || "skipped")
-                        .charAt(0)
-                        .toUpperCase() +
-                        (review.testValidation?.status || "skipped").slice(1)}
-                    </span>
+                        }`}
+                      >
+                        {buildValidation.status}
+                      </span>
 
-                    <span className="text-xs text-slate-500">
-                      {formatDuration(
-                        review.testValidation?.durationMs,
-                      )}
-                    </span>
+                      <span className="text-xs text-slate-500">
+                        {formatDuration(buildValidation.durationMs)}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 rounded-lg border border-white/[0.06] bg-[#090d14] p-4 font-mono text-xs text-slate-300">
+                      $ {buildValidation.command}
+                    </div>
+
+                    {(buildValidation.output || buildValidation.error) && (
+                      <pre className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-[#090d14] p-4 text-xs text-slate-400">
+                        {buildValidation.output || buildValidation.error}
+                      </pre>
+                    )}
                   </div>
+                </section>
+              )}
 
-                  {review.testValidation?.command && (
-                    <div className="mt-4 rounded-lg border border-white/[0.06] bg-[#080d15] p-3">
-                      <p className="font-mono text-xs text-slate-400">
-                        $ {review.testValidation.command}
+              {/* TEST */}
+
+              {testValidation && (
+                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+                  <div className="flex items-start gap-3 border-b border-white/[0.07] p-5">
+                    <Info size={20} className="text-blue-400" />
+
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Test Validation
+                      </h2>
+
+                      <p className="mt-1 text-xs text-slate-500">
+                        Automated test execution results.
                       </p>
                     </div>
-                  )}
+                  </div>
 
-                  {review.testValidation?.testScript && (
-                    <p className="mt-3 text-xs text-slate-500">
-                      Script:{" "}
-                      <span className="font-mono text-slate-400">
-                        {review.testValidation.testScript}
+                  <div className="p-5">
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`rounded-md border px-3 py-1 text-xs font-medium ${
+                          testValidation.status === "passed"
+                            ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
+                            : testValidation.status === "failed"
+                              ? "border-red-500/20 bg-red-500/10 text-red-300"
+                              : "border-white/[0.08] bg-white/[0.04] text-slate-400"
+                        }`}
+                      >
+                        {testValidation.status}
                       </span>
-                    </p>
-                  )}
 
-                  {(review.testValidation?.error ||
-                    review.testValidation?.output) && (
-                    <pre className="mt-3 max-h-40 overflow-auto rounded-lg border border-white/[0.06] bg-[#080d15] p-3 text-[11px] leading-5 text-slate-500">
-                      {review.testValidation.error ||
-                        review.testValidation.output}
-                    </pre>
-                  )}
-                </div>
-              </section>
+                      <span className="text-xs text-slate-500">
+                        {formatDuration(testValidation.durationMs)}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 rounded-lg border border-white/[0.06] bg-[#090d14] p-4 font-mono text-xs text-slate-300">
+                      $ {testValidation.command}
+                    </div>
+
+                    {testValidation.testScript && (
+                      <p className="mt-3 text-xs text-slate-500">
+                        Script: {testValidation.testScript}
+                      </p>
+                    )}
+
+                    {(testValidation.output || testValidation.error) && (
+                      <pre className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-[#090d14] p-4 text-xs text-slate-400">
+                        {testValidation.output || testValidation.error}
+                      </pre>
+                    )}
+                  </div>
+                </section>
+              )}
             </div>
 
             {/* WALKTHROUGH */}
+
             {normalizedReview.walkthrough && (
               <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
                 <div className="flex items-center gap-3 border-b border-white/[0.07] p-5">
-                  <Layers3
-                    size={17}
-                    className="text-violet-400"
-                  />
+                  <Layers3 size={20} className="text-violet-400" />
 
                   <div>
                     <h2 className="text-sm font-semibold text-white">
@@ -943,7 +931,7 @@ export default function CodeReviewPage() {
                   </div>
                 </div>
 
-                <div className="prose prose-invert max-w-none p-5 prose-p:text-sm prose-p:leading-6 prose-p:text-slate-300">
+                <div className="prose prose-invert max-w-none p-5 prose-p:text-slate-300 prose-li:text-slate-300">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>
                     {normalizedReview.walkthrough}
                   </ReactMarkdown>
@@ -951,460 +939,729 @@ export default function CodeReviewPage() {
               </section>
             )}
 
-            {/* REVIEWED FILES BUTTON */}
-            {allFiles.length > 0 && (
-              <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
-                <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-amber-500/20 bg-amber-500/10">
-                      <FolderOpen
-                        size={19}
-                        className="text-amber-400"
-                      />
+            {/* ALL REVIEWED FILES */}
+
+            <section className="min-h-[650px] rounded-xl border border-white/[0.08] bg-[#0d121b]">
+              {/* FOLDER SCREEN */}
+
+              {reviewedFilesPhase !== "tree" && (
+                <div className="flex min-h-[650px] flex-col p-5">
+                  <div className="flex items-center gap-3 border-b border-white/[0.07] pb-5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10">
+                      <FolderOpen size={19} className="text-emerald-400" />
                     </div>
 
                     <div>
                       <h2 className="text-sm font-semibold text-white">
-                        Reviewed Files
+                        All Reviewed Files
                       </h2>
 
                       <p className="mt-1 text-xs text-slate-500">
-                        Browse reviewed files and inspect findings like
-                        CodeRabbit.
+                        Browse every file reviewed in this pull request.
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={openReviewedFiles}
-                    className="flex items-center justify-center gap-2 rounded-md border border-amber-500/20 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
-                  >
-                    <FolderOpen size={14} />
-                    Show Reviewed Files
-                  </button>
-                </div>
-              </section>
-            )}
+                  <div className="mt-5 rounded-xl border border-white/[0.07] bg-[#080d15] p-5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Total Reviewed Files
+                    </p>
 
-            {/* REVIEWED FILES / FINDINGS PANEL */}
-            {showReviewedFiles && (
-              <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
-                <div className="flex items-center justify-between border-b border-white/[0.07] p-5">
-                  <div>
-                    <h2 className="text-sm font-semibold text-white">
-                      Reviewed Files & Findings
-                    </h2>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      Select a file, then select a finding to inspect it.
+                    <p className="mt-2 text-3xl font-semibold text-white">
+                      {allFiles.length}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={closeReviewedFiles}
-                    className="rounded-md border border-white/10 px-3 py-1.5 text-xs text-slate-400 transition hover:bg-white/[0.05] hover:text-white"
-                  >
-                    Close
-                  </button>
-                </div>
+                  <div className="flex flex-1 items-center justify-center">
+                    <div className="relative flex flex-col items-center">
+                      <motion.button
+                        type="button"
+                        onClick={handleReviewedFilesClick}
+                        animate={
+                          reviewedFilesPhase === "bursting"
+                            ? {
+                                scale: [1, 1.15, 0],
 
-                <div className="grid min-h-[600px] lg:grid-cols-[280px_minmax(260px,0.8fr)_minmax(360px,1.2fr)]">
-                  {/* FILE TREE */}
-                  <div className="border-b border-white/[0.07] lg:border-b-0 lg:border-r">
-                    <div className="border-b border-white/[0.07] px-4 py-3">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                        Files
-                      </p>
+                                opacity: [1, 1, 0],
+                              }
+                            : {
+                                scale: 1,
+                                opacity: 1,
+                              }
+                        }
+                        transition={{
+                          duration: 0.6,
+                          ease: "easeInOut",
+                        }}
+                        className="relative z-10 flex h-24 w-24 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#080d15] transition hover:border-emerald-400/30 hover:bg-emerald-500/[0.04]"
+                      >
+                        <Folder size={44} className="text-emerald-400" />
+                      </motion.button>
 
-                      <p className="mt-1 text-[11px] text-slate-600">
-                        {allFiles.length} files reviewed
-                      </p>
-                    </div>
-
-                    <div className="max-h-[600px] overflow-y-auto p-2">
-                      {tree.map((node) => (
-                        <TreeItem
-                          key={node.path}
-                          node={node}
-                          depth={0}
-                          findingCounts={findingCounts}
-                          selectedFile={selectedFile}
-                          onSelectFile={handleSelectFile}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* FINDINGS LIST */}
-                  <div className="border-b border-white/[0.07] lg:border-b-0 lg:border-r">
-                    {!selectedFile ? (
-                      <div className="flex h-full min-h-[300px] items-center justify-center p-6 text-center">
-                        <p className="text-sm text-slate-500">
-                          Select a file to view its findings.
+                      {reviewedFilesPhase === "idle" && (
+                        <p className="mt-4 text-xs text-slate-500">
+                          Click the folder to reveal all reviewed files
                         </p>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="border-b border-white/[0.07] px-4 py-3">
-                          <p className="truncate font-mono text-xs text-white">
-                            {selectedFile}
-                          </p>
+                      )}
 
-                          <p className="mt-1 text-[11px] text-slate-500">
-                            {fileFindings.length} finding
-                            {fileFindings.length === 1 ? "" : "s"}
-                          </p>
-                        </div>
+                      <AnimatePresence>
+                        {reviewedFilesPhase === "bursting" &&
+                          allFiles.slice(0, 10).map((file, index) => {
+                            const total = Math.min(allFiles.length, 10);
 
-                        <div className="max-h-[600px] overflow-y-auto">
-                          {fileFindings.length === 0 ? (
-                            <div className="p-6 text-center text-xs text-slate-500">
-                              No findings for this file.
-                            </div>
-                          ) : (
-                            fileFindings.map((finding, index) => {
-                              const isSelected =
-                                selectedFinding === finding;
+                            const angle = (index / total) * Math.PI * 2;
 
-                              return (
-                                <button
-                                  key={`${finding.file}-${finding.line}-${index}`}
-                                  type="button"
-                                  onClick={() =>
-                                    setSelectedFinding(finding)
-                                  }
-                                  className={`w-full border-b border-white/[0.06] p-4 text-left transition ${
-                                    isSelected
-                                      ? "bg-white/[0.05]"
-                                      : "hover:bg-white/[0.025]"
-                                  }`}
-                                >
-                                  <div className="flex gap-2.5">
-                                    <span
-                                      className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${severityDot(
-                                        finding.severity,
-                                      )}`}
-                                    />
+                            const distance = 140;
 
-                                    <div className="min-w-0 flex-1">
-                                      <span
-                                        className={`inline-flex rounded-md border px-2 py-0.5 text-[9px] font-semibold ${severityStyles(
-                                          finding.severity,
-                                        )}`}
-                                      >
-                                        {(
-                                          finding.severity || "low"
-                                        ).toUpperCase()}
-                                      </span>
+                            return (
+                              <motion.div
+                                key={file}
+                                initial={{
+                                  x: 0,
+                                  y: 0,
+                                  opacity: 0,
+                                  scale: 0.5,
+                                }}
+                                animate={{
+                                  x: Math.cos(angle) * distance,
 
-                                      <p className="mt-2 text-sm font-medium leading-5 text-white">
-                                        {finding.title ||
-                                          "Code review finding"}
-                                      </p>
+                                  y: Math.sin(angle) * distance,
 
-                                      {finding.line && (
-                                        <p className="mt-1 text-[10px] text-slate-600">
-                                          Line {finding.line}
-                                        </p>
-                                      )}
-                                    </div>
-                                  </div>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
+                                  opacity: [0, 1, 0],
 
-                  {/* FINDING DETAIL */}
-                  <div className="min-h-[400px]">
-                    <FindingDetailPanel
-                      finding={selectedFinding}
-                      repository={
-                        pr?.repository ||
-                        review.repository ||
-                        repository
-                      }
-                      commitSha={pr?.headSha || ""}
-                    />
-                  </div>
-                </div>
-              </section>
-            )}
-                        {/* REPOSITORY IMPACT */}
-            {repositoryImpacts.length > 0 && (
-              <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
-                <div className="flex flex-col gap-4 border-b border-white/[0.07] p-5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-orange-500/20 bg-orange-500/10">
-                      <GitBranch
-                        size={18}
-                        className="text-orange-400"
-                      />
-                    </div>
-
-                    <div>
-                      <h2 className="text-sm font-semibold text-white">
-                        Repository Impact
-                      </h2>
-
-                      <p className="mt-1 text-xs text-slate-500">
-                        Analyze how changed files affect the rest of the
-                        repository.
-                      </p>
+                                  scale: 1,
+                                }}
+                                transition={{
+                                  duration: 0.8,
+                                  ease: "easeOut",
+                                }}
+                                className="pointer-events-none absolute left-1/2 top-1/2 flex h-9 w-9 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0d121b]"
+                              >
+                                <FileCode2
+                                  size={16}
+                                  className="text-slate-400"
+                                />
+                              </motion.div>
+                            );
+                          })}
+                      </AnimatePresence>
                     </div>
                   </div>
-
-                  <Link
-                    href="/code-review/repository-impact"
-                    className="flex items-center justify-center gap-2 rounded-md border border-orange-500/20 bg-orange-500/10 px-4 py-2.5 text-xs font-semibold text-orange-300 transition hover:bg-orange-500/20"
-                  >
-                    <GitBranch size={14} />
-                    Show Repository Impact
-                    <ChevronRight size={14} />
-                  </Link>
                 </div>
+              )}
 
-                <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-4">
-                  <div className="rounded-lg border border-red-500/10 bg-red-500/[0.04] p-4">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                      Critical
-                    </p>
+              {/* COMPLETE FILE TREE */}
 
-                    <p className="mt-2 text-xl font-semibold text-red-300">
-                      {
-                        repositoryImpacts.filter(
-                          (impact) =>
-                            impact.impactLevel === "critical",
-                        ).length
-                      }
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-orange-500/10 bg-orange-500/[0.04] p-4">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                      High
-                    </p>
-
-                    <p className="mt-2 text-xl font-semibold text-orange-300">
-                      {
-                        repositoryImpacts.filter(
-                          (impact) =>
-                            impact.impactLevel === "high",
-                        ).length
-                      }
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-amber-500/10 bg-amber-500/[0.04] p-4">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                      Medium
-                    </p>
-
-                    <p className="mt-2 text-xl font-semibold text-amber-300">
-                      {
-                        repositoryImpacts.filter(
-                          (impact) =>
-                            impact.impactLevel === "medium",
-                        ).length
-                      }
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-blue-500/10 bg-blue-500/[0.04] p-4">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                      Low
-                    </p>
-
-                    <p className="mt-2 text-xl font-semibold text-blue-300">
-                      {
-                        repositoryImpacts.filter(
-                          (impact) =>
-                            impact.impactLevel === "low",
-                        ).length
-                      }
-                    </p>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* CHANGE GROUPS */}
-            {normalizedReview.groups &&
-              normalizedReview.groups.length > 0 && (
-                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
-                  <div className="border-b border-white/[0.07] p-5">
+              {reviewedFilesPhase === "tree" && (
+                <motion.div
+                  initial={{
+                    opacity: 0,
+                    y: 12,
+                  }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                  }}
+                  transition={{
+                    duration: 0.4,
+                  }}
+                >
+                  <div className="flex items-center justify-between border-b border-white/[0.07] p-5">
                     <div className="flex items-center gap-3">
-                      <Layers3
-                        size={17}
-                        className="text-violet-400"
-                      />
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10">
+                        <FolderOpen size={19} className="text-emerald-400" />
+                      </div>
 
                       <div>
                         <h2 className="text-sm font-semibold text-white">
-                          Changed Areas
+                          All Reviewed Files
                         </h2>
 
                         <p className="mt-1 text-xs text-slate-500">
-                          Files grouped by the areas affected by this pull
-                          request.
+                          {allFiles.length} files reviewed in this pull request.
                         </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReviewedFilesPhase("idle");
+
+                        setSelectedFile(null);
+                      }}
+                      className="rounded-md border border-white/10 px-3 py-1.5 text-xs text-slate-400 transition hover:bg-white/[0.05] hover:text-white"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  <div className="grid min-h-[600px] lg:grid-cols-[340px_1fr]">
+                    {/* FILE TREE */}
+
+                    <div className="border-b border-white/[0.07] lg:border-b-0 lg:border-r">
+                      <div className="border-b border-white/[0.07] px-4 py-3">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                          File Tree
+                        </p>
+
+                        <p className="mt-1 text-[11px] text-slate-600">
+                          {allFiles.length} files reviewed
+                        </p>
+                      </div>
+
+                      <div className="max-h-[650px] overflow-y-auto p-2">
+                        {tree.map((node) => (
+                          <TreeItem
+                            key={node.path}
+                            node={node}
+                            depth={0}
+                            selectedFile={selectedFile}
+                            onSelectFile={handleSelectFile}
+                            findingCounts={findingCounts}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* SELECTED FILE */}
+
+                    {/* SELECTED FILE */}
+
+                    <div className="flex min-h-[500px] flex-col">
+                      {!selectedFile ? (
+                        <div className="flex flex-1 items-center justify-center p-10 text-center">
+                          <div>
+                            <FileCode2
+                              size={40}
+                              className="mx-auto text-slate-600"
+                            />
+
+                            <p className="mt-4 text-sm text-slate-500">
+                              Select a file from the file tree.
+                            </p>
+
+                            <p className="mt-1 text-xs text-slate-600">
+                              Review findings and suggestions will appear here.
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex-1 overflow-y-auto p-8">
+                          {(() => {
+                            const fileFindings = selectedFileFindings;
+
+                            const firstFinding = fileFindings[0];
+
+                            const githubUrl = getGitHubFileUrl(
+                              selectedFile,
+                              firstFinding?.line,
+                            );
+
+                            return (
+                              <div className="mx-auto w-full max-w-6xl">
+                                {/* FILE HEADER */}
+
+                                <div className="flex flex-col gap-5 border-b border-white/[0.07] pb-6 sm:flex-row sm:items-start sm:justify-between">
+                                  <div className="flex items-start gap-4">
+                                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/[0.08]">
+                                      <File
+                                        size={25}
+                                        className="text-emerald-400"
+                                      />
+                                    </div>
+
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                        Selected File
+                                      </p>
+
+                                      <h3 className="mt-2 break-all font-mono text-base font-semibold text-white">
+                                        {selectedFile}
+                                      </h3>
+
+                                      <p className="mt-3 text-sm text-slate-500">
+                                        This file was included in the pull
+                                        request review.
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  {githubUrl && (
+                                    <a
+                                      href={githubUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.03] px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:border-emerald-500/30 hover:bg-emerald-500/[0.06] hover:text-emerald-300"
+                                    >
+                                      <ExternalLink size={15} />
+                                      Open in GitHub
+                                    </a>
+                                  )}
+                                </div>
+
+                                {/* FINDINGS HEADER */}
+
+                                <div className="mt-8 flex items-center justify-between">
+                                  <div>
+                                    <h3 className="text-base font-semibold text-white">
+                                      Review Findings
+                                    </h3>
+
+                                    <p className="mt-1 text-xs text-slate-500">
+                                      Issues and suggestions related to this
+                                      file.
+                                    </p>
+                                  </div>
+
+                                  <span className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400">
+                                    {fileFindings.length}{" "}
+                                    {fileFindings.length === 1
+                                      ? "finding"
+                                      : "findings"}
+                                  </span>
+                                </div>
+
+                                {/* NO FINDINGS */}
+
+                                {fileFindings.length === 0 && (
+                                  <div className="mt-5 rounded-xl border border-emerald-500/10 bg-emerald-500/[0.03] p-6">
+                                    <div className="flex items-center gap-3">
+                                      <CheckCircle2
+                                        size={20}
+                                        className="text-emerald-400"
+                                      />
+
+                                      <div>
+                                        <p className="text-sm font-medium text-slate-200">
+                                          No issues found
+                                        </p>
+
+                                        <p className="mt-1 text-xs text-slate-500">
+                                          No review findings were reported for
+                                          this file.
+                                        </p>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* FINDINGS */}
+
+                                {fileFindings.length > 0 && (
+                                  <div className="mt-5 space-y-5">
+                                    {fileFindings.map((finding, index) => {
+                                      const findingGitHubUrl = getGitHubFileUrl(
+                                        selectedFile,
+                                        finding.line,
+                                      );
+
+                                      return (
+                                        <div
+                                          key={`${finding.title}-${finding.line}-${index}`}
+                                          className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#090d14]"
+                                        >
+                                          {/* FINDING TOP */}
+
+                                          <div className="flex flex-col gap-4 border-b border-white/[0.07] p-5 sm:flex-row sm:items-center sm:justify-between">
+                                            <div className="flex flex-wrap items-center gap-3">
+                                              <span
+                                                className={`rounded-md border px-3 py-1 text-xs font-semibold ${riskClasses(
+                                                  finding.severity,
+                                                )}`}
+                                              >
+                                                {(
+                                                  finding.severity || "medium"
+                                                ).toUpperCase()}
+                                              </span>
+
+                                              {finding.category && (
+                                                <span className="text-xs text-slate-500">
+                                                  {finding.category}
+                                                </span>
+                                              )}
+
+                                              {finding.line && (
+                                                <span className="font-mono text-xs text-slate-500">
+                                                  Line {finding.line}
+                                                </span>
+                                              )}
+                                            </div>
+
+                                            {findingGitHubUrl && (
+                                              <a
+                                                href={findingGitHubUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="flex items-center gap-2 text-xs font-medium text-emerald-400 transition hover:text-emerald-300"
+                                              >
+                                                <ExternalLink size={14} />
+                                                View highlighted line
+                                              </a>
+                                            )}
+                                          </div>
+
+                                          {/* TITLE */}
+
+                                          <div className="p-5">
+                                            <h4 className="text-base font-semibold text-white">
+                                              {finding.title ||
+                                                "Review finding"}
+                                            </h4>
+                                            {/* HIGHLIGHTED CODE */}
+
+                                            {finding.code &&
+                                              finding.code.length > 0 && (
+                                                <div className="mt-6 overflow-hidden rounded-xl border border-red-500/30 bg-[#080c12]">
+                                                  <div className="flex items-center justify-between border-b border-red-500/20 bg-red-500/[0.05] px-4 py-3">
+                                                    <p className="text-xs font-semibold uppercase tracking-wider text-red-400">
+                                                      Highlighted Code
+                                                    </p>
+
+                                                    <span className="text-xs text-slate-500">
+                                                      Line {finding.line}
+                                                    </span>
+                                                  </div>
+
+                                                  <div className="overflow-x-auto font-mono text-xs">
+                                                    {finding.code.map(
+                                                      (codeLine, index) => {
+                                                        const lineNumber =
+                                                          (finding.codeStartLine ??
+                                                            1) + index;
+
+                                                        const isProblemLine =
+                                                          lineNumber ===
+                                                          finding.line;
+
+                                                        return (
+                                                          <div
+                                                            key={`${lineNumber}-${index}`}
+                                                            className={`flex min-w-max border-l-2 ${
+                                                              isProblemLine
+                                                                ? "border-red-500 bg-red-500/20"
+                                                                : "border-transparent"
+                                                            }`}
+                                                          >
+                                                            {/* Line number */}
+                                                            <span
+                                                              className={`w-14 shrink-0 select-none border-r border-white/5 px-4 py-2 text-right ${
+                                                                isProblemLine
+                                                                  ? "bg-red-500/10 text-red-300"
+                                                                  : "text-slate-600"
+                                                              }`}
+                                                            >
+                                                              {lineNumber}
+                                                            </span>
+
+                                                            {/* Code */}
+                                                            <pre
+                                                              className={`m-0 flex-1 whitespace-pre px-4 py-2 ${
+                                                                isProblemLine
+                                                                  ? "text-red-200"
+                                                                  : "text-slate-300"
+                                                              }`}
+                                                            >
+                                                              {codeLine || " "}
+                                                            </pre>
+                                                          </div>
+                                                        );
+                                                      },
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              )}
+                                            {/* PROBLEM */}
+
+                                            {(finding.problem ||
+                                              finding.description) && (
+                                              <div className="mt-6">
+                                                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                                  Problem
+                                                </p>
+
+                                                <p className="mt-3 text-sm leading-7 text-slate-300">
+                                                  {finding.problem ||
+                                                    finding.description}
+                                                </p>
+                                              </div>
+                                            )}
+
+                                            {/* WHY IT MATTERS */}
+
+                                            {finding.why_it_matters && (
+                                              <div className="mt-6">
+                                                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                                  Why It Matters
+                                                </p>
+
+                                                <p className="mt-3 text-sm leading-7 text-slate-300">
+                                                  {finding.why_it_matters}
+                                                </p>
+                                              </div>
+                                            )}
+
+                                            {/* IMPACT */}
+
+                                            {finding.impact && (
+                                              <div className="mt-6">
+                                                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                                  Impact
+                                                </p>
+
+                                                <p className="mt-3 text-sm leading-7 text-slate-300">
+                                                  {finding.impact}
+                                                </p>
+                                              </div>
+                                            )}
+
+                                            {/* SUGGESTED FIX */}
+
+                                            {(finding.suggested_fix ||
+                                              finding.suggestion) && (
+                                              <div className="mt-6 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-5">
+                                                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                                                  Suggested Fix
+                                                </p>
+
+                                                <p className="mt-3 text-sm leading-7 text-slate-200">
+                                                  {finding.suggested_fix ||
+                                                    finding.suggestion}
+                                                </p>
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </section>
+
+            {/* REPOSITORY IMPACT */}
+
+            {/* REPOSITORY IMPACT */}
+
+            {repositoryImpacts.length > 0 && (
+              <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+                <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between">
+                  {/* Left Side */}
+                  <div className="flex items-start gap-4">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-orange-500/20 bg-orange-500/10">
+                      <GitBranch size={20} className="text-orange-400" />
+                    </div>
+
+                    <div>
+                      <h2 className="text-base font-semibold text-white">
+                        Repository Impact
+                      </h2>
+
+                      <p className="mt-1 text-xs leading-5 text-slate-500">
+                        Analyze how changed files affect the rest of the
+                        repository.
+                      </p>
+
+                      <div className="mt-3 flex flex-wrap gap-4 text-[11px] text-slate-500">
+                        <span>{repositoryImpacts.length} changed files</span>
+
+                        <span>{relationCount} relationships</span>
+
+                        <span>
+                          {
+                            repositoryImpacts.filter(
+                              (impact) =>
+                                impact.impactLevel === "critical" ||
+                                impact.impactLevel === "high",
+                            ).length
+                          }{" "}
+                          high impact
+                        </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="grid gap-3 p-5 md:grid-cols-2">
-                    {normalizedReview.groups.map(
-                      (group, groupIndex) => (
-                        <div
-                          key={`${group.name}-${groupIndex}`}
-                          className="rounded-lg border border-white/[0.06] bg-[#080d15] p-4"
-                        >
-                          <p className="text-sm font-medium text-white">
-                            {group.name}
-                          </p>
+                  {/* Open Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sessionStorage.setItem(
+                        "repository-impact-data",
+                        JSON.stringify(repositoryImpacts),
+                      );
 
-                          <p className="mt-1 text-xs text-slate-500">
-                            {group.files.length} file
-                            {group.files.length === 1 ? "" : "s"}
-                          </p>
+                      router.push("/code-review/repository-impact");
+                    }}
+                    className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-orange-500/20 bg-orange-500/10 px-4 py-2.5 text-sm font-medium text-orange-300 transition hover:bg-orange-500/20"
+                  >
+                    <GitBranch size={16} />
+                    Open Repository Impact
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+              </section>
+            )}
 
-                          <div className="mt-3 space-y-1.5">
-                            {group.files.slice(0, 5).map((file) => (
-                              <p
-                                key={file}
-                                className="truncate font-mono text-[11px] text-slate-500"
-                              >
-                                {file}
-                              </p>
-                            ))}
+            {/* DEPENDENCY GRAPH - RESTORED */}
 
-                            {group.files.length > 5 && (
-                              <p className="text-[11px] text-slate-600">
-                                +{group.files.length - 5} more files
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      ),
-                    )}
+            {/* DEPENDENCY GRAPH */}
+
+            {dependencyGraph && (
+              <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
+                <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between">
+                  {/* Left side */}
+                  <div className="flex items-start gap-4">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-violet-500/20 bg-violet-500/10">
+                      <Network size={20} className="text-violet-400" />
+                    </div>
+
+                    <div>
+                      <h2 className="text-base font-semibold text-white">
+                        Dependency Graph
+                      </h2>
+
+                      <p className="mt-1 text-xs leading-5 text-slate-500">
+                        Visualize relationships between files and repository
+                        components.
+                      </p>
+
+                      <div className="mt-3 flex flex-wrap gap-4 text-[11px] text-slate-500">
+                        <span>{dependencyGraph.nodes?.length ?? 0} nodes</span>
+
+                        <span>
+                          {dependencyGraph.edges?.length ?? 0} relationships
+                        </span>
+
+                        <span>
+                          {dependencyGraph.circularDependencies?.length ?? 0}{" "}
+                          circular dependencies
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                </section>
-              )}
 
-            {/* POSITIVE POINTS */}
-            {positives.length > 0 && (
+                  {/* Show Graph Button */}
+                  <button
+                    type="button"
+                    onClick={() => setShowGraph(true)}
+                    className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-violet-500/20 bg-violet-500/10 px-4 py-2.5 text-sm font-medium text-violet-300 transition hover:bg-violet-500/20"
+                  >
+                    <Network size={16} />
+                    Show Dependency Graph
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {/* CHANGED AREAS */}
+
+            {normalizedReview.groups && normalizedReview.groups.length > 0 && (
               <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
                 <div className="flex items-center gap-3 border-b border-white/[0.07] p-5">
-                  <CheckCircle2
-                    size={17}
-                    className="text-emerald-400"
-                  />
+                  <Layers3 size={20} className="text-violet-400" />
 
                   <div>
                     <h2 className="text-sm font-semibold text-white">
-                      Positive Points
+                      Changed Areas
                     </h2>
 
                     <p className="mt-1 text-xs text-slate-500">
-                      Good practices identified during the review.
+                      Files grouped by the areas affected by this pull request.
                     </p>
                   </div>
                 </div>
 
-                <div className="space-y-3 p-5">
-                  {positives.map((point, index) => (
+                <div className="grid gap-4 p-5 lg:grid-cols-2">
+                  {normalizedReview.groups.map((group) => (
                     <div
-                      key={index}
-                      className="flex gap-3 rounded-lg border border-emerald-500/10 bg-emerald-500/[0.03] p-4"
+                      key={group.name}
+                      className="rounded-xl border border-white/[0.07] bg-[#090d14] p-5"
                     >
-                      <CheckCircle2
-                        size={15}
-                        className="mt-0.5 shrink-0 text-emerald-400"
-                      />
+                      <h3 className="text-sm font-medium text-white">
+                        {group.name}
+                      </h3>
 
-                      <p className="text-sm leading-6 text-slate-300">
-                        {point}
+                      <p className="mt-1 text-xs text-slate-500">
+                        {group.files.length} files
                       </p>
+
+                      <div className="mt-4 space-y-2">
+                        {group.files.slice(0, 5).map((file) => (
+                          <p
+                            key={file}
+                            className="truncate font-mono text-xs text-slate-400"
+                          >
+                            {file}
+                          </p>
+                        ))}
+
+                        {group.files.length > 5 && (
+                          <p className="text-xs text-slate-600">
+                            +{group.files.length - 5} more files
+                          </p>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
               </section>
             )}
-
-            {/* REVIEW CHECKS */}
-            {normalizedReview.checks &&
-              normalizedReview.checks.length > 0 && (
-                <section className="rounded-xl border border-white/[0.08] bg-[#0d121b]">
-                  <div className="border-b border-white/[0.07] p-5">
-                    <h2 className="text-sm font-semibold text-white">
-                      Review Checks
-                    </h2>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      Automated checks performed during the review.
-                    </p>
-                  </div>
-
-                  <div className="divide-y divide-white/[0.06]">
-                    {normalizedReview.checks.map(
-                      (check, index) => {
-                        const passed =
-                          check.status === "passed" ||
-                          check.status === "pass";
-
-                        return (
-                          <div
-                            key={`${check.name}-${index}`}
-                            className="flex items-center gap-3 p-4"
-                          >
-                            {passed ? (
-                              <CheckCircle2
-                                size={16}
-                                className="shrink-0 text-emerald-400"
-                              />
-                            ) : (
-                              <XCircle
-                                size={16}
-                                className="shrink-0 text-red-400"
-                              />
-                            )}
-
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm text-slate-300">
-                                {check.name}
-                              </p>
-
-                              {check.message && (
-                                <p className="mt-1 text-xs text-slate-500">
-                                  {check.message}
-                                </p>
-                              )}
-                            </div>
-
-                            <span
-                              className={`rounded-md border px-2 py-1 text-[10px] font-semibold uppercase ${
-                                passed
-                                  ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
-                                  : "border-red-500/20 bg-red-500/10 text-red-300"
-                              }`}
-                            >
-                              {check.status}
-                            </span>
-                          </div>
-                        );
-                      },
-                    )}
-                  </div>
-                </section>
-              )}
           </div>
         )}
-      </div>
-    </main>
+      </main>
+      {showGraph && dependencyGraph && (
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm">
+          <div className="absolute inset-4 flex flex-col overflow-hidden rounded-xl border border-white/10 bg-[#080c12] shadow-2xl">
+            {/* Header */}
+            <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0d121b] px-5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-violet-500/20 bg-violet-500/10">
+                  <Network size={18} className="text-violet-400" />
+                </div>
+
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    Dependency Graph
+                  </p>
+
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {dependencyGraph.nodes?.length ?? 0} nodes ·{" "}
+                    {dependencyGraph.edges?.length ?? 0} relationships
+                  </p>
+                </div>
+              </div>
+
+              {/* Close Button */}
+              <button
+                type="button"
+                onClick={() => setShowGraph(false)}
+                className="flex items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs text-slate-400 transition hover:bg-white/[0.06] hover:text-white"
+              >
+                <X size={15} />
+                Close
+              </button>
+            </div>
+
+            {/* Graph Area */}
+            <div className="min-h-0 flex-1">
+              <DependencyGraph
+                graph={dependencyGraph}
+                className="h-full w-full rounded-none border-0"
+                isFullscreen={true}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

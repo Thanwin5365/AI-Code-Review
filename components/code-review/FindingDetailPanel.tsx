@@ -37,57 +37,34 @@ export default function FindingDetailPanel({
   }
 
   /* ========================================
-     SOURCE CODE
-  ======================================== */
+   SOURCE CODE
+======================================== */
 
-  const rawSourceCode = finding.code;
+const rawSourceCode = finding.code;
 
-  const sourceCode = Array.isArray(rawSourceCode)
-    ? rawSourceCode
-    : typeof rawSourceCode === "string"
-      ? rawSourceCode.split("\n")
-      : [
-          `import React from "react";`,
-          ``,
-          `export default function Example() {`,
-          `  const value = "example";`,
-          ``,
-          `  function processData() {`,
-          `    return value;`,
-          `  }`,
-          ``,
-          `  return <div>{value}</div>;`,
-          `}`,
-        ];
+const sourceCode = Array.isArray(rawSourceCode)
+  ? rawSourceCode
+  : typeof rawSourceCode === "string"
+    ? rawSourceCode.split("\n")
+    : [];
 
-  /* ========================================
-     FINDING LINE
-  ======================================== */
+/* ========================================
+   FINDING LINE
+======================================== */
 
-  const problemLine = finding.line ?? 1;
 
-  /*
-    If the backend only sends a small code snippet,
-    calculate the line numbers around the actual
-    problem line.
 
-    Example:
-    Finding line = 149
-    Code snippet = 6 lines
+/*
+  Check whether the finding.code contains
+  the complete source file.
 
-    Display:
-    146
-    147
-    148
-    149
-    150
-    151
-  */
+  If it does, array index + 1 is the real
+  line number.
 
-  const startLine = Math.max(
-    1,
-    problemLine - Math.floor(sourceCode.length / 2),
-  );
+  Do not artificially calculate startLine.
+*/
+
+const startLine = 1;
 
   /* ========================================
      FINDING DETAILS

@@ -316,9 +316,7 @@ for (const cycle of circularDependencies) {
     cycle.join(" -> "),
   );
 }
-  for (const cycle of circularDependencies) {
-    console.log("Circular dependency:", cycle.join(" -> "));
-  }
+  
 
   console.log(
     "Impact analyzer using dependency graph:",
