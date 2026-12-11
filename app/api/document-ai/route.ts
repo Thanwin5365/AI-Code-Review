@@ -55,28 +55,7 @@ export async function POST(request: Request) {
         embeddings.push(embedding);
 
         console.log(
-          `Page ${chunk.pageNumber} - Chunk ${chunk.chunkIndex}:`,
-          chunk.text.substring(0, 80),
-        );
-
-        console.log("Embedding Length:", embedding.length);
-      }
-
-      console.log("Step 4 - Uploading vectors...");
-      await upsertChunks(chunks, embeddings, documentId, documentName);
-      console.log("✅ Vectors uploaded");
-
-      const analysis = await analyseDocument(extractedText);
-
-      return NextResponse.json({
-        success: true,
-        documentId,
-        documentName,
-        extractedText,
-        pages: extractedDocument.pages,
-        analysis,
-      });
-    }
+         
     // ============================================
 // HANDLE CHAT (JSON)
 // ============================================
