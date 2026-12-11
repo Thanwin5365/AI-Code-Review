@@ -10,11 +10,10 @@ export async function POST(req: Request) {
   // Latest user message
   const lastMessage = messages[messages.length - 1];
 
-  const question =
-    lastMessage?.parts
-      ?.filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join(" ") ?? "";
+  const question = lastMessage.parts
+  .filter((part) => part.type === "text")
+  .map((part) => part.text)
+  .join(" ");
 
   // Search your Alpha Data JSON
   const results = searchDocuments(question);
