@@ -1,14 +1,13 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
+import { Document, Page, pdfjs } from "react-pdf";
+import "react-pdf/dist/Page/TextLayer.css";
+import "react-pdf/dist/Page/AnnotationLayer.css";
 
 import {
-  ArrowLeft,
-  Brain,
-  Bot,
-  User,
   Send,
   Loader2,
   Upload,
@@ -29,14 +28,19 @@ import {
   Sparkles,
   ChevronDown,
   ChevronUp,
-  MessageCircle,
-  BrainCircuit,
-  Activity,
-  Terminal,
+  Bot,
+  User,
+  Target,
   Zap,
-  Target
 } from "lucide-react";
+pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+  "pdfjs-dist/build/pdf.worker.min.mjs",
+  import.meta.url
+).toString();
 
+/* ============================================================
+   TYPES (preserved)
+============================================================ */
 type Analysis = {
   summary?: string;
   keyPoints?: string[];
@@ -44,190 +48,144 @@ type Analysis = {
   recommendations?: string[];
 };
 
+type Source = {
+  documentId: string;
+  documentName: string;
+  pageNumber: number;
+  chunkIndex: number;
+  score: number;
+  text: string;
+};
+
 type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp: Date;
+  sources?: Source[];
 };
 
-// ============================================
-// INTERACTIVE BACKGROUND CANVAS
-// ============================================
-function ParticlesCanvas() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    let animationFrameId: number;
-    let width = (canvas.width = window.innerWidth);
-    let height = (canvas.height = window.innerHeight);
-
-    const handleResize = () => {
-      width = canvas.width = window.innerWidth;
-      height = canvas.height = window.innerHeight;
-    };
-    window.addEventListener("resize", handleResize);
-
-    const particles: Array<{ x: number; y: number; vx: number; vy: number; size: number; color: string }> = [];
-    const colors = ["#22d3ee", "#3b82f6", "#8b5cf6"]; // Cyan, Blue, Purple
-    const particleCount = Math.min(Math.floor((width * height) / 18000), 60);
-
-    for (let i = 0; i < particleCount; i++) {
-      particles.push({
-        x: Math.random() * width,
-        y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 0.4,
-        vy: (Math.random() - 0.5) * 0.4,
-        size: Math.random() * 1.5 + 0.5,
-        color: colors[Math.floor(Math.random() * colors.length)],
-      });
-    }
-
-    const render = () => {
-      ctx.clearRect(0, 0, width, height);
-      for (let i = 0; i < particles.length; i++) {
-        const p1 = particles[i];
-        p1.x += p1.vx;
-        p1.y += p1.vy;
-
-        if (p1.x < 0 || p1.x > width) p1.vx *= -1;
-        if (p1.y < 0 || p1.y > height) p1.vy *= -1;
-
-        ctx.beginPath();
-        ctx.arc(p1.x, p1.y, p1.size, 0, Math.PI * 2);
-        ctx.fillStyle = p1.color;
-        ctx.fill();
-
-        for (let j = i + 1; j < particles.length; j++) {
-          const p2 = particles[j];
-          const dx = p1.x - p2.x;
-          const dy = p1.y - p2.y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-
-          if (dist < 180) {
-            ctx.beginPath();
-            ctx.moveTo(p1.x, p1.y);
-            ctx.lineTo(p2.x, p2.y);
-            ctx.strokeStyle = p1.color;
-            ctx.globalAlpha = (1 - dist / 180) * 0.15;
-            ctx.lineWidth = 0.6;
-            ctx.stroke();
-            ctx.globalAlpha = 1;
-          }
-        }
-      }
-      animationFrameId = requestAnimationFrame(render);
-    };
-
-    render();
-
-    return () => {
-      window.removeEventListener("resize", handleResize);
-      cancelAnimationFrame(animationFrameId);
-    };
-  }, []);
-
-  return <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none z-0 opacity-40" />;
+/* ============================================================
+   CLOUDMARK ICON (Glowinn brand mark)
+============================================================ */
+function Cloudmark({ size = 19 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <path
+        d="M6.4 18.5A4.4 4.4 0 0 1 6 9.8a5.6 5.6 0 0 1 10.7-1.4 4.1 4.1 0 0 1 .9 8.1"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
+/* ============================================================
+   NAV TOOLS
+============================================================ */
+const NAV_TOOLS = [
+  { label: "Document", href: "/document-ai" },
+  { label: "Resume", href: "/resume-ai" },
+  { label: "Code Review", href: "/code-review" },
+];
+
+/* ============================================================
+   COMPONENT
+============================================================ */
 export default function DocumentAI() {
-  // ============================================
-  // FILE STATE
-  // ============================================
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+    "pdfjs-dist/build/pdf.worker.min.mjs",
+    import.meta.url,
+  ).toString();
+    useEffect(() => {
+    pdfjs.GlobalWorkerOptions.workerSrc =
+      `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+  }, []);
+  /* ── FILE STATE (preserved) ── */
   const [file, setFile] = useState<File | null>(null);
+  const [documentId, setDocumentId] = useState<string | null>(null);
   const [documentText, setDocumentText] = useState("");
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
-  const [documents, setDocuments] = useState<any[]>([]);
 
-  // ============================================
-  // UPLOAD STATE
-  // ============================================
+  /* ── UPLOAD STATE (preserved) ── */
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadStatus, setUploadStatus] = useState<"idle" | "uploading" | "processing" | "complete" | "error">("idle");
+  const [uploadStatus, setUploadStatus] = useState<
+    "idle" | "uploading" | "processing" | "complete" | "error"
+  >("idle");
   const [isDragging, setIsDragging] = useState(false);
   const [showFileInfo, setShowFileInfo] = useState(false);
 
-  // ============================================
-  // CHAT STATE
-  // ============================================
-  const [input, setInput] = useState("");
+  /* ── CHAT STATE (preserved) ── */
+   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [selectedSource, setSelectedSource] = useState<Source | null>(null);
+
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfPageCount, setPdfPageCount] = useState(0);
+
   const [messages, setMessages] = useState<Message[]>([
     {
       id: "welcome",
       role: "assistant",
-      content: "👋 Hello! I'm your AI Document Assistant.\n\nUpload a document and I'll analyze its contents for you.",
+      content:
+        "Hello! I'm your AI Document Assistant.\n\nUpload a document and I'll analyze its contents for you. Ask me anything about the document once it's processed.",
       timestamp: new Date(),
     },
   ]);
 
-  // ============================================
-  // REFS & MOUSE TRACKING
-  // ============================================
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  /* ── REFS (preserved) ── */
+    const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const mouseX = useMotionValue(0);
-  const mouseY = useMotionValue(0);
-  const smoothX = useSpring(mouseX, { damping: 25, stiffness: 150 });
-  const smoothY = useSpring(mouseY, { damping: 25, stiffness: 150 });
-
-  useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      mouseX.set(e.clientX);
-      mouseY.set(e.clientY);
-    };
-    window.addEventListener("mousemove", handleMouseMove);
-    return () => window.removeEventListener("mousemove", handleMouseMove);
-  }, [mouseX, mouseY]);
-
-  // ============================================
-  // AUTO SCROLL
-  // ============================================
+  /* ── AUTO SCROLL (preserved) ── */
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  // ============================================
-  // FILE ICON
-  // ============================================
+  /* ── FILE ICON (preserved) ── */
   const getFileIcon = (fileName: string) => {
     const extension = fileName.split(".").pop()?.toLowerCase();
-
     switch (extension) {
-      case "pdf": return <FileText className="h-6 w-6 text-rose-400" />;
+      case "pdf":
+        return <FileText className="h-5 w-5 text-rose-400" />;
       case "doc":
-      case "docx": return <File className="h-6 w-6 text-blue-400" />;
+      case "docx":
+        return <File className="h-5 w-5 text-blue-400" />;
       case "xls":
-      case "xlsx": return <FileSpreadsheet className="h-6 w-6 text-emerald-400" />;
+      case "xlsx":
+        return <FileSpreadsheet className="h-5 w-5 text-emerald-400" />;
       case "jpg":
       case "jpeg":
       case "png":
-      case "gif": return <FileImage className="h-6 w-6 text-purple-400" />;
+      case "gif":
+        return <FileImage className="h-5 w-5 text-purple-400" />;
       case "js":
       case "ts":
       case "tsx":
       case "py":
       case "java":
       case "cpp":
-      case "c": return <FileCode className="h-6 w-6 text-amber-400" />;
-      case "json": return <FileJson className="h-6 w-6 text-orange-400" />;
+      case "c":
+        return <FileCode className="h-5 w-5 text-amber-400" />;
+      case "json":
+        return <FileJson className="h-5 w-5 text-orange-400" />;
       case "zip":
       case "rar":
-      case "7z": return <FileArchive className="h-6 w-6 text-slate-400" />;
+      case "7z":
+        return <FileArchive className="h-5 w-5 text-slate-400" />;
       case "mp3":
       case "wav":
-      case "aac": return <FileAudio className="h-6 w-6 text-pink-400" />;
+      case "aac":
+        return <FileAudio className="h-5 w-5 text-pink-400" />;
       case "mp4":
       case "avi":
-      case "mov": return <FileVideo className="h-6 w-6 text-indigo-400" />;
-      default: return <File className="h-6 w-6 text-slate-400" />;
+      case "mov":
+        return <FileVideo className="h-5 w-5 text-indigo-400" />;
+      default:
+        return <File className="h-5 w-5 text-slate-400" />;
     }
   };
 
@@ -237,23 +195,32 @@ export default function DocumentAI() {
     return `${(size / 1024 / 1024).toFixed(2)} MB`;
   };
 
-  const formatTime = (date: Date) => {
-    return date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-  };
+  const formatTime = (date: Date) =>
+    date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 
-  // ============================================
-  // UPLOAD DOCUMENT
-  // ============================================
+  /* ── UPLOAD DOCUMENT (preserved) ── */
   const handleFileUpload = async (selectedFile: File) => {
-    if (!selectedFile) return;
+  if (!selectedFile) return;
 
-    setFile(selectedFile);
-    setAnalysis(null);
-    setDocumentText("");
+  // Remove previous PDF object URL
+  if (pdfUrl) {
+    URL.revokeObjectURL(pdfUrl);
+  }
 
-    setIsUploading(true);
-    setUploadStatus("uploading");
-    setUploadProgress(10);
+  // Create PDF preview URL only for PDF files
+  if (selectedFile.type === "application/pdf") {
+    const objectUrl = URL.createObjectURL(selectedFile);
+    setPdfUrl(objectUrl);
+  } else {
+    setPdfUrl(null);
+  }
+
+  setFile(selectedFile);
+  setAnalysis(null);
+  setDocumentText("");
+  setIsUploading(true);
+  setUploadStatus("uploading");
+  setUploadProgress(10);
 
     try {
       const progressTimer = setInterval(() => {
@@ -283,26 +250,23 @@ export default function DocumentAI() {
 
       setDocumentText(data.extractedText || "");
       setAnalysis(data.analysis || null);
+
+      if (!data.documentId) {
+        throw new Error("Document ID was not returned by the server.");
+      }
+
+      setDocumentId(data.documentId);
+
       setUploadProgress(100);
       setUploadStatus("complete");
-
-      setDocuments((prev) => [
-        {
-          id: Date.now().toString(),
-          name: selectedFile.name,
-          size: selectedFile.size,
-          type: selectedFile.type,
-          uploadedAt: new Date(),
-        },
-        ...prev,
-      ]);
 
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now().toString(),
           role: "assistant",
-          content: `✅ Document processed successfully!\n\nI've extracted and analyzed **${selectedFile.name}**. You can now review the AI analysis panel or ask me specific questions about the contents.`,
+          content:
+            "✅ Document processed successfully. You can now ask questions about the document.",
           timestamp: new Date(),
         },
       ]);
@@ -350,37 +314,43 @@ export default function DocumentAI() {
   };
 
   const removeFile = () => {
+    if (pdfUrl) {
+      URL.revokeObjectURL(pdfUrl);
+    }
+
+    setPdfUrl(null);
+    setSelectedSource(null);
     setFile(null);
     setDocumentText("");
     setAnalysis(null);
+    setDocumentId(null);
     setUploadStatus("idle");
     setUploadProgress(0);
     setShowFileInfo(false);
-
     setMessages((prev) => [
       ...prev,
       {
         id: Date.now().toString(),
         role: "assistant",
-        content: "📂 Document removed from the workspace. You can upload another document whenever you're ready.",
+        content:
+          "📂 Document removed from the workspace. You can upload another document whenever you're ready.",
         timestamp: new Date(),
       },
     ]);
   };
 
-  // ============================================
-  // SEND MESSAGE
-  // ============================================
+  /* ── SEND MESSAGE (preserved) ── */
   const sendMessage = async () => {
     if (!input.trim() || loading) return;
 
-    if (!file || !documentText) {
+    if (!file || !documentText || !documentId) {
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now().toString(),
           role: "assistant",
-          content: "Please upload and process a document into the workspace before querying.",
+          content:
+            "Please upload and process a document into the workspace before querying.",
           timestamp: new Date(),
         },
       ]);
@@ -405,7 +375,8 @@ export default function DocumentAI() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: userText,
-          documentText: documentText,
+          documentText,
+          documentId,
         }),
       });
 
@@ -420,8 +391,10 @@ export default function DocumentAI() {
         {
           id: Date.now().toString(),
           role: "assistant",
-          content: data.reply || "I couldn't process that request. Please try again.",
+          content:
+            data.reply || "I couldn't process that request. Please try again.",
           timestamp: new Date(),
+          sources: data.sources || [],
         },
       ]);
     } catch (error) {
@@ -447,451 +420,1220 @@ export default function DocumentAI() {
     }
   };
 
-  // ============================================
-  // RENDER
-  // ============================================
+  /* ── RENDER ── */
   return (
-    <main className="h-screen bg-[#030712] text-slate-200 overflow-hidden font-sans selection:bg-cyan-500/30 selection:text-cyan-200 flex flex-col">
-      <ParticlesCanvas />
+    <>
+      {/* ═══ VIDEO BACKGROUND ═══ */}
+      <video
+        className="bg-video"
+        src="/hero.mp4"
+        autoPlay
+        muted
+        loop
+        playsInline
+        preload="auto"
+        onCanPlay={(e) => e.currentTarget.classList.add("is-ready")}
+      />
+      <div className="bg-scrim" />
 
-      {/* Ambient Deep Glows */}
-      <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-cyan-600/10 blur-[120px]" />
-        <div className="absolute bottom-[-10%] right-[-5%] w-[40%] h-[50%] rounded-full bg-blue-600/10 blur-[150px]" />
-        <div className="absolute top-[20%] left-[50%] w-[30%] h-[30%] rounded-full bg-purple-600/5 blur-[120px]" />
-      </div>
-
-      {/* Grid Pattern Overlay */}
-      <div className="absolute inset-0 -z-10 opacity-[0.03] bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] bg-[size:24px_24px]" />
-
-      {/* ================= HEADER ================= */}
-      <motion.header
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="relative z-20 flex-shrink-0 border-b border-white/5 bg-slate-950/50 backdrop-blur-2xl px-6 py-4 shadow-2xl"
+      {/* ═══ FLOATING PILL NAV ═══ */}
+      <header
+        className="nav"
+        style={{ animation: "bloom 0.8s var(--ease-out) both" }}
       >
-        <div className="max-w-[1600px] mx-auto flex items-center justify-between w-full">
-          <div className="flex items-center gap-6">
-            <Link
-              href="/"
-              className="group flex items-center gap-2 text-slate-400 hover:text-cyan-400 transition-colors text-sm font-semibold"
-            >
-              <div className="p-2 rounded-full bg-slate-900 border border-slate-800 group-hover:border-cyan-500/50 transition-colors">
-                <ArrowLeft size={16} className="group-hover:-translate-x-0.5 transition-transform" />
-              </div>
-              <span className="hidden sm:block">Dashboard</span>
-            </Link>
-            
-            <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-            
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 shadow-[0_0_15px_rgba(34,211,238,0.3)]">
-                <BrainCircuit className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h1 className="text-lg font-black tracking-tight bg-gradient-to-r from-cyan-400 to-blue-400 bg-clip-text text-transparent">
-                  Document Intelligence
-                </h1>
-                <p className="text-xs text-slate-400 font-medium tracking-wide">AI Knowledge Extraction</p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-4">
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800">
-              <Activity className="w-3.5 h-3.5 text-slate-400" />
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-semibold text-slate-300">Engine Online</span>
-            </div>
-            {file && uploadStatus === "complete" && (
-              <motion.div 
-                initial={{ scale: 0.8, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border border-cyan-500/30"
+        <div className="nav__inner">
+          {/* Brand */}
+          <Link href="/" className="nav__brand">
+            <Cloudmark size={19} />
+            <span>Alpha AI Suite</span>
+          </Link>
+
+          {/* Rail — 3 AI tools */}
+          <nav className="nav__rail" aria-label="AI Tools">
+            {NAV_TOOLS.map((tool) => (
+              <Link
+                key={tool.href}
+                href={tool.href}
+                className={tool.href === "/document-ai" ? "is-active" : ""}
               >
-                <FileCheck className="w-4 h-4 text-cyan-400" />
-                <span className="text-sm font-bold text-cyan-300 truncate max-w-[120px] sm:max-w-xs">{file.name}</span>
-              </motion.div>
-            )}
+                {tool.label}
+              </Link>
+            ))}
+          </nav>
+
+          {/* Actions */}
+          <div className="nav__actions">
+            <Link href="/" className="nav__register">
+              ← Home
+            </Link>
           </div>
         </div>
-      </motion.header>
+      </header>
 
-      {/* ================= MAIN LAYOUT ================= */}
-      <div className="relative z-10 flex-1 flex flex-col lg:flex-row w-full max-w-[1600px] mx-auto p-4 sm:p-6 gap-6 overflow-hidden">
-        
-        {/* ================= LEFT PANE: UPLOAD & ANALYSIS ================= */}
-        <motion.div 
-          className="flex flex-col h-full rounded-[2rem] bg-slate-900/60 backdrop-blur-xl border border-white/10 shadow-2xl overflow-hidden transition-all w-full lg:w-[45%] xl:w-[40%] relative group"
-          initial={{ opacity: 0, x: -20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.5, type: "spring" }}
-        >
-          {/* Spotlight Hover */}
-          <motion.div
-            className="pointer-events-none absolute -inset-px opacity-0 group-hover:opacity-100 transition-opacity duration-500 z-10 rounded-[2rem]"
-            style={{
-              background: useTransform(
-                [smoothX, smoothY],
-                ([latestX, latestY]) => `radial-gradient(600px circle at ${latestX}px ${latestY}px, rgba(34, 211, 238, 0.1), transparent 40%)`
-              ),
-            }}
-          />
-
-          <div className="flex items-center justify-between px-6 py-4 border-b border-white/5 bg-slate-950/30">
-            <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-slate-400" />
-              <span className="text-sm font-semibold text-slate-300 tracking-wide uppercase">Workspace</span>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-6 scrollbar-thin scrollbar-thumb-cyan-500/20 scrollbar-track-transparent">
-            
-            {/* UPLOAD ZONE */}
-            {!file ? (
-              <div
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                onClick={() => !isUploading && fileInputRef.current?.click()}
-                className={`relative flex flex-col items-center justify-center p-10 rounded-3xl border-2 border-dashed transition-all duration-300 text-center cursor-pointer overflow-hidden min-h-[300px]
-                  ${isDragging 
-                    ? "border-cyan-400 bg-cyan-500/10 scale-[1.02]" 
-                    : "border-slate-700 bg-slate-950/50 hover:border-cyan-500/40 hover:bg-slate-800/50"
-                  }`}
-              >
-                <div className="w-16 h-16 rounded-full bg-slate-800/80 flex items-center justify-center border border-slate-700 mb-5 transition-transform duration-300 hover:scale-110">
-                  <Upload className="w-7 h-7 text-cyan-400" />
-                </div>
-                <h3 className="text-lg font-bold text-white mb-2">Drop your document here</h3>
-                <p className="text-sm text-slate-400 mb-6">Or click to browse your local files</p>
-                <div className="flex flex-wrap justify-center gap-2">
-                  {["PDF", "DOCX", "TXT", "JSON", "MD", "CSV"].map((type) => (
-                    <span key={type} className="px-2.5 py-1 rounded-md bg-slate-800 text-[10px] font-mono font-medium text-slate-400 border border-slate-700">
-                      .{type}
-                    </span>
-                  ))}
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  hidden
-                  accept=".pdf,.doc,.docx,.txt,.csv,.json,.xml,.html,.md"
-                  onChange={handleFileSelect}
-                />
-              </div>
-            ) : (
-              /* FILE INFO CARD */
-              <div className="rounded-3xl border border-cyan-500/20 bg-cyan-500/5 p-5 relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-cyan-500/10 blur-[40px] rounded-full pointer-events-none" />
-                
-                <div className="flex items-center justify-between gap-4 relative z-10">
-                  <div className="flex min-w-0 items-center gap-4">
-                    <div className="rounded-2xl bg-slate-900 border border-slate-700 p-3.5 shadow-inner">
-                      {getFileIcon(file.name)}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate font-bold text-white text-base">{file.name}</p>
-                      <div className="mt-1.5 flex items-center gap-2 text-xs font-medium text-slate-400">
-                        <span>{formatFileSize(file.size)}</span>
-                        <span className="h-3 w-px bg-slate-700" />
-                        {uploadStatus === "complete" ? (
-                          <span className="flex items-center gap-1 text-emerald-400">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Indexed
-                          </span>
-                        ) : uploadStatus === "error" ? (
-                          <span className="flex items-center gap-1 text-rose-400">
-                            <AlertCircle className="h-3.5 w-3.5" /> Error
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1 text-amber-400">
-                            <Clock className="h-3.5 w-3.5" /> Parsing
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setShowFileInfo(!showFileInfo)}
-                      className="rounded-xl p-2.5 transition-colors hover:bg-slate-800 border border-transparent hover:border-slate-700 text-slate-400 hover:text-white"
-                    >
-                      {showFileInfo ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
-                    </button>
-                    <button onClick={removeFile} className="rounded-xl p-2.5 transition-colors hover:bg-rose-500/20 border border-transparent hover:border-rose-500/30 text-slate-400 hover:text-rose-400">
-                      <Trash2 className="h-5 w-5" />
-                    </button>
-                  </div>
-                </div>
-
-                <AnimatePresence>
-                  {showFileInfo && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: "auto" }}
-                      exit={{ opacity: 0, height: 0 }}
-                      className="overflow-hidden relative z-10"
-                    >
-                      <div className="mt-5 border-t border-slate-700/50 pt-5 grid gap-4 sm:grid-cols-3">
-                        <div className="bg-slate-900/50 rounded-xl p-3 border border-slate-800">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Filename</p>
-                          <p className="truncate text-xs font-medium text-slate-300">{file.name}</p>
-                        </div>
-                        <div className="bg-slate-900/50 rounded-xl p-3 border border-slate-800">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Size</p>
-                          <p className="text-xs font-medium text-slate-300">{formatFileSize(file.size)}</p>
-                        </div>
-                        <div className="bg-slate-900/50 rounded-xl p-3 border border-slate-800">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Type</p>
-                          <p className="text-xs font-medium text-slate-300 truncate">{file.type || "Auto-detect"}</p>
-                        </div>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            )}
-
-            {/* UPLOAD PROGRESS */}
-            {isUploading && (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="rounded-3xl border border-cyan-500/20 bg-slate-900/80 p-6 shadow-inner"
-              >
-                <div className="flex items-center gap-4">
-                  <div className="relative">
-                    <div className="absolute inset-0 bg-cyan-400/30 blur-xl rounded-full" />
-                    <Loader2 className="h-8 w-8 animate-spin text-cyan-400 relative z-10" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-bold text-white mb-2">
-                      {uploadProgress < 90 ? "Ingesting Document..." : "Generating Neural Analysis..."}
-                    </p>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                      <motion.div
-                        className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 shadow-[0_0_10px_rgba(34,211,238,0.5)]"
-                        initial={{ width: 0 }}
-                        animate={{ width: `${uploadProgress}%` }}
-                        transition={{ ease: "easeOut" }}
-                      />
-                    </div>
-                  </div>
-                  <span className="text-xs font-mono font-bold text-cyan-400 w-8 text-right">{Math.round(uploadProgress)}%</span>
-                </div>
-              </motion.div>
-            )}
-
-            {/* ANALYSIS RESULTS */}
-            {analysis && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5 }}
-                className="space-y-6"
-              >
-                {/* SUMMARY */}
-                {analysis.summary && (
-                  <div className="rounded-3xl border border-slate-700 bg-slate-800/40 p-6 shadow-lg relative overflow-hidden">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-cyan-500/5 blur-[50px] rounded-full pointer-events-none" />
-                    <h4 className="mb-3 text-sm font-bold flex items-center gap-2 uppercase tracking-wide text-cyan-400">
-                      <Sparkles className="w-4 h-4" /> Executive Summary
-                    </h4>
-                    <p className="leading-relaxed text-[14px] text-slate-300 font-medium relative z-10">{analysis.summary}</p>
-                  </div>
-                )}
-
-                {/* KEY POINTS */}
-                {analysis.keyPoints && analysis.keyPoints.length > 0 && (
-                  <div className="rounded-3xl border border-slate-700 bg-slate-800/40 p-6 shadow-lg">
-                    <h4 className="mb-4 text-sm font-bold flex items-center gap-2 uppercase tracking-wide text-blue-400">
-                      <Target className="w-4 h-4" /> Key Insights
-                    </h4>
-                    <ul className="space-y-3">
-                      {analysis.keyPoints.map((point, index) => (
-                        <li key={index} className="flex gap-3 text-sm font-medium text-slate-300 bg-slate-900/50 p-3 rounded-xl border border-slate-800">
-                          <span className="mt-0.5 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]" />
-                          <span className="leading-snug">{point}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* RISKS */}
-                {analysis.risks && analysis.risks.length > 0 && (
-                  <div className="rounded-3xl border border-rose-500/20 bg-rose-500/5 p-6 shadow-lg">
-                    <h4 className="mb-4 text-sm font-bold flex items-center gap-2 uppercase tracking-wide text-rose-400">
-                      <AlertCircle className="w-4 h-4" /> Identified Risks
-                    </h4>
-                    <ul className="space-y-3">
-                      {analysis.risks.map((risk, index) => (
-                        <li key={index} className="flex gap-3 text-sm font-medium text-slate-300">
-                          <span className="text-rose-500 mt-0.5 shrink-0">⇂</span>
-                          <span className="leading-snug">{risk}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* RECOMMENDATIONS */}
-                {analysis.recommendations && analysis.recommendations.length > 0 && (
-                  <div className="rounded-3xl border border-emerald-500/20 bg-emerald-500/5 p-6 shadow-lg">
-                    <h4 className="mb-4 text-sm font-bold flex items-center gap-2 uppercase tracking-wide text-emerald-400">
-                      <Zap className="w-4 h-4" /> Strategic Recommendations
-                    </h4>
-                    <ul className="space-y-3">
-                      {analysis.recommendations.map((rec, index) => (
-                        <li key={index} className="flex items-start gap-3 p-3 rounded-xl bg-slate-900/40 border border-emerald-500/10 text-sm font-medium text-slate-300">
-                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500 mt-0.5" />
-                          <span className="leading-snug">{rec}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </motion.div>
-            )}
-
-            {!file && (
-              <div className="flex flex-col items-center justify-center text-center h-40 opacity-50">
-                <FileText className="w-12 h-12 text-slate-600 mb-3" />
-                <p className="text-sm font-medium text-slate-500">Workspace is empty.<br/>Upload a document to begin.</p>
-              </div>
-            )}
-          </div>
-        </motion.div>
-
-        {/* ================= RIGHT PANE: CHAT TERMINAL ================= */}
-        <motion.div
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.5, type: "spring" }}
-          className="flex-1 flex flex-col h-full rounded-[2rem] bg-[#0d1117] border border-slate-700/60 shadow-2xl overflow-hidden ring-1 ring-white/5 w-full lg:w-[55%] xl:w-[60%]"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#161b22]">
-            <div className="flex items-center gap-4">
-              <div className="flex gap-2">
-                <div className="w-3 h-3 rounded-full bg-rose-500" />
-                <div className="w-3 h-3 rounded-full bg-amber-500" />
-                <div className="w-3 h-3 rounded-full bg-emerald-500" />
-              </div>
-              <div className="flex items-center gap-2 text-xs font-mono font-semibold text-cyan-400 bg-cyan-950/30 px-3 py-1.5 rounded-md border border-cyan-900">
-                <Terminal className="w-3.5 h-3.5" />
-                Document_Query_Protocol.sh
-              </div>
-            </div>
-          </div>
-
-          {/* Chat Messages */}
-          <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
-            {messages.map((message) => (
-              <AnimatePresence key={message.id}>
+      {/* ═══ MAIN LAYOUT ═══ */}
+      <div className="chat-layout">
+        <div className="chat-layout__panels">
+          {/* ═══ LEFT PANEL: WORKSPACE ═══ */}
+          <div className="chat-panel chat-panel--left">
+            {/* Panel header */}
+            <div className="panel-header">
+              <span className="panel-header__title">
+                <FileText size={13} />
+                Workspace
+              </span>
+              {file && uploadStatus === "complete" && (
                 <motion.div
-                  initial={{ opacity: 0, y: 15, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  transition={{ type: "spring", stiffness: 250, damping: 25 }}
-                  className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} w-full`}
+                  initial={{ opacity: 0, scale: 0.8 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    background: "rgba(240,180,196,0.12)",
+                    border: "1px solid rgba(240,180,196,0.25)",
+                    fontSize: "10px",
+                    color: "#f0b4c4",
+                    fontWeight: 500,
+                  }}
                 >
-                  <div className={`flex items-start gap-4 max-w-[85%] ${message.role === "user" ? "flex-row-reverse" : ""}`}>
-                    
-                    <div className={`relative p-2.5 rounded-2xl flex-shrink-0 shadow-lg ${
-                      message.role === "user" 
-                        ? "bg-gradient-to-br from-cyan-400 to-blue-600 shadow-cyan-500/20" 
-                        : "bg-slate-800 border border-slate-700 shadow-black/50"
-                    }`}>
-                      {message.role === "user" ? <User className="w-4 h-4 text-white" /> : <Bot className="w-4 h-4 text-cyan-400" />}
-                      {message.role === "assistant" && (
-                        <div className="absolute -bottom-1 -right-1 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-[#0d1117]" />
-                      )}
-                    </div>
+                  <FileCheck size={11} />
+                  Indexed
+                </motion.div>
+              )}
+            </div>
 
-                    <div className={`relative rounded-3xl px-6 py-4 shadow-xl backdrop-blur-md ${
-                      message.role === "user" 
-                        ? "bg-gradient-to-br from-cyan-600 to-blue-700 text-white rounded-tr-sm" 
-                        : "bg-slate-800/80 border border-slate-700/50 text-slate-200 rounded-tl-sm"
-                    }`}>
-                      <div className="whitespace-pre-wrap leading-relaxed text-[15px] font-medium tracking-wide">
-                        {message.content}
+            <div className="panel-scrollable">
+              {/* UPLOAD ZONE */}
+              {!file ? (
+                <div
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  onClick={() => !isUploading && fileInputRef.current?.click()}
+                  className={`upload-zone${isDragging ? " upload-zone--dragging" : ""}`}
+                >
+                  <div
+                    style={{
+                      width: 56,
+                      height: 56,
+                      borderRadius: "50%",
+                      background: "rgba(22,32,26,0.7)",
+                      border: "1px solid var(--hairline)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Upload size={22} color="var(--ink-soft)" />
+                  </div>
+                  <div>
+                    <p
+                      style={{
+                        fontSize: 15,
+                        fontWeight: 500,
+                        color: "var(--ink)",
+                        marginBottom: 4,
+                      }}
+                    >
+                      Drop your document here
+                    </p>
+                    <p style={{ fontSize: 12, color: "var(--ink-faint)" }}>
+                      Or click to browse local files
+                    </p>
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      justifyContent: "center",
+                      gap: 6,
+                    }}
+                  >
+                    {["PDF", "DOCX", "TXT", "JSON", "MD", "CSV"].map((type) => (
+                      <span
+                        key={type}
+                        style={{
+                          padding: "3px 9px",
+                          borderRadius: 6,
+                          background: "rgba(255,255,255,0.06)",
+                          border: "1px solid var(--hairline)",
+                          fontSize: 10,
+                          fontFamily: "var(--font-geist-mono, monospace)",
+                          color: "var(--ink-faint)",
+                        }}
+                      >
+                        .{type}
+                      </span>
+                    ))}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    hidden
+                    accept=".pdf,.doc,.docx,.txt,.csv,.json,.xml,.html,.md"
+                    onChange={handleFileSelect}
+                  />
+                </div>
+              ) : (
+                /* FILE INFO CARD */
+                <div
+                  style={{
+                    borderRadius: 14,
+                    border: "1px solid rgba(240,180,196,0.2)",
+                    background: "rgba(240,180,196,0.05)",
+                    padding: "14px 16px",
+                    position: "relative",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 12,
+                        minWidth: 0,
+                      }}
+                    >
+                      <div
+                        style={{
+                          borderRadius: 10,
+                          background: "var(--glass)",
+                          border: "1px solid var(--hairline)",
+                          padding: 10,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {getFileIcon(file.name)}
                       </div>
-                      <span className={`block mt-2 text-[10px] font-mono opacity-60 ${message.role === "user" ? "text-right text-cyan-100" : "text-left text-slate-400"}`}>
-                        {formatTime(message.timestamp)}
+                      <div style={{ minWidth: 0 }}>
+                        <p
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 500,
+                            color: "var(--ink)",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {file.name}
+                        </p>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            marginTop: 4,
+                          }}
+                        >
+                          <span
+                            style={{ fontSize: 11, color: "var(--ink-faint)" }}
+                          >
+                            {formatFileSize(file.size)}
+                          </span>
+                          <span
+                            style={{
+                              width: 1,
+                              height: 10,
+                              background: "var(--hairline)",
+                            }}
+                          />
+                          {uploadStatus === "complete" ? (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                color: "#6ee7b7",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              <CheckCircle2 size={11} /> Indexed
+                            </span>
+                          ) : uploadStatus === "error" ? (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                color: "#fca5a5",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              <AlertCircle size={11} /> Error
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                color: "#fcd34d",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              <Clock size={11} /> Parsing
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        onClick={() => setShowFileInfo(!showFileInfo)}
+                        style={{
+                          padding: 8,
+                          borderRadius: 8,
+                          color: "var(--ink-soft)",
+                        }}
+                      >
+                        {showFileInfo ? (
+                          <ChevronUp size={15} />
+                        ) : (
+                          <ChevronDown size={15} />
+                        )}
+                      </button>
+                      <button
+                        onClick={removeFile}
+                        style={{
+                          padding: 8,
+                          borderRadius: 8,
+                          color: "var(--ink-faint)",
+                        }}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <AnimatePresence>
+                    {showFileInfo && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: "auto" }}
+                        exit={{ opacity: 0, height: 0 }}
+                        style={{ overflow: "hidden" }}
+                      >
+                        <div
+                          style={{
+                            marginTop: 12,
+                            paddingTop: 12,
+                            borderTop: "1px solid var(--hairline)",
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr 1fr",
+                            gap: 8,
+                          }}
+                        >
+                          {[
+                            { label: "Filename", value: file.name },
+                            { label: "Size", value: formatFileSize(file.size) },
+                            {
+                              label: "Type",
+                              value: file.type || "Auto-detect",
+                            },
+                          ].map(({ label, value }) => (
+                            <div
+                              key={label}
+                              style={{
+                                background: "rgba(22,32,26,0.5)",
+                                border: "1px solid var(--hairline)",
+                                borderRadius: 8,
+                                padding: "8px 10px",
+                              }}
+                            >
+                              <p
+                                style={{
+                                  fontSize: 9,
+                                  fontWeight: 600,
+                                  color: "var(--ink-faint)",
+                                  textTransform: "uppercase",
+                                  letterSpacing: "0.1em",
+                                  marginBottom: 4,
+                                }}
+                              >
+                                {label}
+                              </p>
+                              <p
+                                style={{
+                                  fontSize: 11,
+                                  color: "var(--ink-soft)",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {value}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              )}
+
+              {/* UPLOAD PROGRESS */}
+              <AnimatePresence>
+                {isUploading && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    style={{
+                      marginTop: 14,
+                      borderRadius: 14,
+                      border: "1px solid rgba(240,180,196,0.2)",
+                      background: "var(--glass)",
+                      padding: 16,
+                    }}
+                  >
+                    <div
+                      style={{ display: "flex", alignItems: "center", gap: 14 }}
+                    >
+                      <Loader2
+                        size={22}
+                        className="animate-spin"
+                        color="#f0b4c4"
+                        style={{ flexShrink: 0 }}
+                      />
+                      <div style={{ flex: 1 }}>
+                        <p
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 500,
+                            color: "var(--ink)",
+                            marginBottom: 8,
+                          }}
+                        >
+                          {uploadProgress < 90
+                            ? "Ingesting Document…"
+                            : "Generating Analysis…"}
+                        </p>
+                        <div
+                          style={{
+                            height: 4,
+                            borderRadius: 999,
+                            background: "rgba(255,255,255,0.08)",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <motion.div
+                            style={{
+                              height: "100%",
+                              borderRadius: 999,
+                              background:
+                                "linear-gradient(90deg, rgba(240,180,196,0.7), var(--blush))",
+                            }}
+                            initial={{ width: 0 }}
+                            animate={{ width: `${uploadProgress}%` }}
+                            transition={{ ease: "easeOut" }}
+                          />
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontFamily: "var(--font-geist-mono, monospace)",
+                          color: "var(--blush)",
+                          minWidth: 32,
+                          textAlign: "right",
+                        }}
+                      >
+                        {Math.round(uploadProgress)}%
                       </span>
                     </div>
-
-                  </div>
-                </motion.div>
+                  </motion.div>
+                )}
               </AnimatePresence>
-            ))}
 
-            {/* Typing Indicator */}
-            {loading && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex justify-start mb-6">
-                <div className="flex items-start gap-4">
-                  <div className="p-2.5 bg-slate-800 border border-slate-700 rounded-2xl shadow-lg">
-                    <Bot className="w-4 h-4 text-cyan-400" />
-                  </div>
-                  <div className="bg-slate-800/80 border border-slate-700/50 px-6 py-4 rounded-3xl rounded-tl-sm flex items-center gap-3">
-                    <div className="flex gap-1.5">
-                      <span className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                      <span className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                      <span className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+              {/* ANALYSIS RESULTS */}
+              <AnimatePresence>
+                {analysis && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.5 }}
+                    style={{
+                      marginTop: 16,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 12,
+                    }}
+                  >
+                    {analysis.summary && (
+                      <div className="analysis-block">
+                        <h4 style={{ color: "#f0b4c4" }}>
+                          <Sparkles
+                            size={11}
+                            style={{ display: "inline", marginRight: 6 }}
+                          />
+                          Summary
+                        </h4>
+                        <p
+                          style={{
+                            fontSize: 13,
+                            color: "var(--ink-soft)",
+                            lineHeight: 1.6,
+                          }}
+                        >
+                          {analysis.summary}
+                        </p>
+                      </div>
+                    )}
+
+                    {analysis.keyPoints && analysis.keyPoints.length > 0 && (
+                      <div className="analysis-block">
+                        <h4 style={{ color: "#86efac" }}>
+                          <Target
+                            size={11}
+                            style={{ display: "inline", marginRight: 6 }}
+                          />
+                          Key Insights
+                        </h4>
+                        <ul
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                          }}
+                        >
+                          {analysis.keyPoints.map((point, i) => (
+                            <li
+                              key={i}
+                              style={{
+                                display: "flex",
+                                gap: 10,
+                                fontSize: 12,
+                                color: "var(--ink-soft)",
+                                lineHeight: 1.5,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 5,
+                                  height: 5,
+                                  borderRadius: "50%",
+                                  background: "#86efac",
+                                  flexShrink: 0,
+                                  marginTop: 6,
+                                }}
+                              />
+                              {point}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {analysis.risks && analysis.risks.length > 0 && (
+                      <div
+                        className="analysis-block"
+                        style={{
+                          borderColor: "rgba(252,165,165,0.2)",
+                          background: "rgba(252,165,165,0.05)",
+                        }}
+                      >
+                        <h4 style={{ color: "#fca5a5" }}>
+                          <AlertCircle
+                            size={11}
+                            style={{ display: "inline", marginRight: 6 }}
+                          />
+                          Identified Risks
+                        </h4>
+                        <ul
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                          }}
+                        >
+                          {analysis.risks.map((risk, i) => (
+                            <li
+                              key={i}
+                              style={{
+                                display: "flex",
+                                gap: 10,
+                                fontSize: 12,
+                                color: "var(--ink-soft)",
+                                lineHeight: 1.5,
+                              }}
+                            >
+                              <span style={{ color: "#fca5a5", flexShrink: 0 }}>
+                                ⇂
+                              </span>
+                              {risk}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {analysis.recommendations &&
+                      analysis.recommendations.length > 0 && (
+                        <div
+                          className="analysis-block"
+                          style={{
+                            borderColor: "rgba(110,231,183,0.2)",
+                            background: "rgba(110,231,183,0.05)",
+                          }}
+                        >
+                          <h4 style={{ color: "#6ee7b7" }}>
+                            <Zap
+                              size={11}
+                              style={{ display: "inline", marginRight: 6 }}
+                            />
+                            Recommendations
+                          </h4>
+                          <ul
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 8,
+                            }}
+                          >
+                            {analysis.recommendations.map((rec, i) => (
+                              <li
+                                key={i}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "flex-start",
+                                  gap: 8,
+                                  fontSize: 12,
+                                  color: "var(--ink-soft)",
+                                  lineHeight: 1.5,
+                                }}
+                              >
+                                <CheckCircle2
+                                  size={12}
+                                  color="#6ee7b7"
+                                  style={{ flexShrink: 0, marginTop: 2 }}
+                                />
+                                {rec}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {!file && !isUploading && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    textAlign: "center",
+                    height: 120,
+                    opacity: 0.4,
+                    marginTop: 16,
+                  }}
+                >
+                  <FileText
+                    size={32}
+                    color="var(--ink-faint)"
+                    style={{ marginBottom: 10 }}
+                  />
+                  <p style={{ fontSize: 12, color: "var(--ink-faint)" }}>
+                    Workspace is empty.
+                    <br />
+                    Upload a document to begin.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ═══ RIGHT PANEL: CHAT ═══ */}
+          <div className="chat-panel chat-panel--right">
+            {/* Terminal-style header */}
+            <div className="panel-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <div
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: "50%",
+                      background: "#ff5f57",
+                    }}
+                  />
+                  <div
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: "50%",
+                      background: "#febc2e",
+                    }}
+                  />
+                  <div
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: "50%",
+                      background: "#28c840",
+                    }}
+                  />
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "3px 10px",
+                    borderRadius: 6,
+                    background: "rgba(240,180,196,0.08)",
+                    border: "1px solid rgba(240,180,196,0.15)",
+                    fontSize: 10,
+                    fontFamily: "var(--font-geist-mono, monospace)",
+                    color: "var(--blush)",
+                  }}
+                >
+                  Document_Query_Protocol.sh
+                </div>
+              </div>
+              {file && uploadStatus === "complete" && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <div
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: "50%",
+                      background: "#6ee7b7",
+                    }}
+                    className="animate-pulse"
+                  />
+                  <span
+                    style={{
+                      fontSize: 10,
+                      color: "var(--ink-faint)",
+                      fontWeight: 500,
+                    }}
+                  >
+                    Document Active
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Messages */}
+            <div
+              className="panel-scrollable"
+              style={{
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                gap: 18,
+              }}
+            >
+              {messages.map((message) => (
+                <AnimatePresence key={message.id}>
+                  <motion.div
+                    initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ type: "spring", stiffness: 280, damping: 26 }}
+                    style={{
+                      display: "flex",
+                      justifyContent:
+                        message.role === "user" ? "flex-end" : "flex-start",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 10,
+                        maxWidth: "84%",
+                        flexDirection:
+                          message.role === "user" ? "row-reverse" : "row",
+                      }}
+                    >
+                      {/* Avatar */}
+                      <div
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: "50%",
+                          flexShrink: 0,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          background:
+                            message.role === "user"
+                              ? "linear-gradient(135deg, rgba(240,180,196,0.3), rgba(240,180,196,0.15))"
+                              : "rgba(22,32,26,0.7)",
+                          border: `1px solid ${message.role === "user" ? "rgba(240,180,196,0.3)" : "var(--hairline)"}`,
+                        }}
+                      >
+                        {message.role === "user" ? (
+                          <User size={13} color="var(--blush)" />
+                        ) : (
+                          <Bot size={13} color="var(--ink-soft)" />
+                        )}
+                      </div>
+
+                      {/* Bubble */}
+                      <div
+                        className={`msg-bubble msg-bubble--${
+                          message.role === "user" ? "user" : "ai"
+                        }`}
+                      >
+                        <div
+                          style={{ whiteSpace: "pre-wrap", lineHeight: 1.65 }}
+                        >
+                          {message.content}
+                        </div>
+
+                        {/* SOURCES */}
+                        {message.role === "assistant" &&
+                          message.sources &&
+                          message.sources.length > 0 && (
+                            <div
+                              style={{
+                                marginTop: 14,
+                                paddingTop: 12,
+                                borderTop: "1px solid var(--hairline)",
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  marginBottom: 8,
+                                }}
+                              >
+                                <FileText size={11} color="var(--blush)" />
+
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: 600,
+                                    color: "var(--ink-faint)",
+                                    textTransform: "uppercase",
+                                    letterSpacing: "0.08em",
+                                  }}
+                                >
+                                  Sources
+                                </span>
+                              </div>
+
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 6,
+                                }}
+                              >
+                                {message.sources.map((source, index) => (
+                                  <div
+                                    key={`${source.documentId}-${source.chunkIndex}-${index}`}
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "space-between",
+                                      gap: 10,
+                                      padding: "8px 10px",
+                                      borderRadius: 9,
+                                      background: "rgba(255,255,255,0.035)",
+                                      border: "1px solid var(--hairline)",
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        minWidth: 0,
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 8,
+                                      }}
+                                    >
+                                      {getFileIcon(source.documentName)}
+
+                                      <div style={{ minWidth: 0 }}>
+                                        <p
+                                          style={{
+                                            fontSize: 11,
+                                            fontWeight: 500,
+                                            color: "var(--ink-soft)",
+                                            overflow: "hidden",
+                                            textOverflow: "ellipsis",
+                                            whiteSpace: "nowrap",
+                                          }}
+                                        >
+                                          {source.documentName}
+                                        </p>
+
+                                        <p
+                                          style={{
+                                            fontSize: 9,
+                                            color: "var(--ink-faint)",
+                                            marginTop: 2,
+                                          }}
+                                        >
+                                          Page {source.pageNumber}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedSource(source);
+                                      }}
+                                      style={{
+                                        flexShrink: 0,
+                                        padding: "5px 9px",
+                                        borderRadius: 6,
+                                        border:
+                                          "1px solid rgba(240,180,196,0.2)",
+                                        background: "rgba(240,180,196,0.06)",
+                                        color: "var(--blush)",
+                                        fontSize: 9,
+                                        fontWeight: 600,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      Show
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                        <span
+                          style={{
+                            display: "block",
+                            marginTop: 8,
+                            fontSize: 10,
+                            opacity: 0.5,
+                            fontFamily: "var(--font-geist-mono, monospace)",
+                            textAlign:
+                              message.role === "user" ? "right" : "left",
+                          }}
+                        >
+                          {formatTime(message.timestamp)}
+                        </span>
+                      </div>
                     </div>
-                    <span className="text-sm font-medium text-slate-400 ml-2">Parsing semantic nodes...</span>
+                  </motion.div>
+                </AnimatePresence>
+              ))}
+
+              {/* Typing indicator */}
+              <AnimatePresence>
+                {loading && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: "50%",
+                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "rgba(22,32,26,0.7)",
+                        border: "1px solid var(--hairline)",
+                      }}
+                    >
+                      <Bot size={13} color="var(--ink-soft)" />
+                    </div>
+                    <div
+                      className="msg-bubble msg-bubble--ai"
+                      style={{ display: "flex", alignItems: "center", gap: 10 }}
+                    >
+                      <div style={{ display: "flex", gap: 5 }}>
+                        {[0, 150, 300].map((delay) => (
+                          <span
+                            key={delay}
+                            className="animate-bounce"
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: "50%",
+                              background: "var(--blush)",
+                              animationDelay: `${delay}ms`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>
+                        Parsing semantic nodes…
+                      </span>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <div ref={messagesEndRef} style={{ height: 4 }} />
+            </div>
+
+            {/* ═══ PILL INPUT ═══ */}
+            <div
+              style={{
+                padding: "12px 16px",
+                flexShrink: 0,
+                borderTop: "1px solid var(--hairline)",
+              }}
+            >
+              <div
+                className="input-pill"
+                style={{
+                  opacity: !file || uploadStatus !== "complete" ? 0.5 : 1,
+                  pointerEvents:
+                    !file || uploadStatus !== "complete" ? "none" : "auto",
+                }}
+              >
+                <textarea
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={!file || uploadStatus !== "complete" || loading}
+                  placeholder={
+                    file && uploadStatus === "complete"
+                      ? "Query the document knowledge base…"
+                      : "Awaiting document processing…"
+                  }
+                  rows={1}
+                  onInput={(e) => {
+                    const target = e.target as HTMLTextAreaElement;
+                    target.style.height = "auto";
+                    target.style.height =
+                      Math.min(target.scrollHeight, 130) + "px";
+                  }}
+                />
+                <button
+                  onClick={sendMessage}
+                  disabled={
+                    !input.trim() ||
+                    !file ||
+                    uploadStatus !== "complete" ||
+                    loading
+                  }
+                  className="btn btn--pearl"
+                  style={{
+                    padding: "10px 14px",
+                    fontSize: 13,
+                    flexShrink: 0,
+                    opacity: !input.trim() || loading ? 0.5 : 1,
+                    transition: "opacity 0.2s",
+                  }}
+                >
+                  {loading ? (
+                    <Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Send size={15} />
+                  )}
+                </button>
+              </div>
+              <p
+                style={{
+                  textAlign: "center",
+                  marginTop: 8,
+                  fontSize: 10,
+                  color: "var(--ink-faint)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 5,
+                }}
+              >
+                <Sparkles size={10} color="var(--blush)" />
+                Intelligence driven by contextual RAG extraction. Verify
+                critical data.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      {/* SOURCE VIEWER */}
+      <AnimatePresence>
+        {selectedSource && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSelectedSource(null)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 9999,
+              background: "rgba(0,0,0,0.75)",
+              backdropFilter: "blur(10px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 30,
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 20 }}
+              transition={{ duration: 0.25 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "min(900px, 95vw)",
+                height: "min(800px, 90vh)",
+                borderRadius: 18,
+                overflow: "hidden",
+                border: "1px solid var(--hairline)",
+                background: "#111a15",
+                boxShadow: "0 30px 100px rgba(0,0,0,0.5)",
+                display: "flex",
+                flexDirection: "column",
+              }}
+            >
+              {/* Viewer Header */}
+              <div
+                style={{
+                  height: 56,
+                  flexShrink: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "0 18px",
+                  borderBottom: "1px solid var(--hairline)",
+                  background: "rgba(22,32,26,0.9)",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    minWidth: 0,
+                  }}
+                >
+                  {getFileIcon(selectedSource.documentName)}
+
+                  <div style={{ minWidth: 0 }}>
+                    <p
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: "var(--ink)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {selectedSource.documentName}
+                    </p>
+
+                    <p
+                      style={{
+                        fontSize: 10,
+                        color: "var(--ink-faint)",
+                        marginTop: 2,
+                      }}
+                    >
+                      Page {selectedSource.pageNumber} · Source{" "}
+                      {selectedSource.chunkIndex + 1}
+                    </p>
                   </div>
                 </div>
-              </motion.div>
-            )}
-            <div ref={messagesEndRef} className="h-4" />
-          </div>
 
-          {/* Chat Input */}
-          <div className="p-4 md:p-6 bg-[#161b22]/90 border-t border-slate-800 backdrop-blur-xl relative z-20">
-            <div className={`max-w-4xl mx-auto relative flex items-end gap-3 bg-slate-950 p-2 rounded-3xl border transition-all shadow-inner ${
-              !file || uploadStatus !== "complete" 
-                ? "border-slate-800 opacity-50" 
-                : "border-slate-700 focus-within:border-cyan-500/50 focus-within:ring-1 focus-within:ring-cyan-500/50"
-            }`}>
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={!file || uploadStatus !== "complete" || loading}
-                placeholder={
-                  file && uploadStatus === "complete"
-                    ? "Query the document knowledge base..."
-                    : "Awaiting document processing..."
-                }
-                className="w-full bg-transparent text-slate-200 placeholder-slate-500 px-4 py-3 outline-none resize-none min-h-[52px] max-h-[150px] font-medium disabled:cursor-not-allowed"
-                rows={1}
-                onInput={(e) => {
-                  const target = e.target as HTMLTextAreaElement;
-                  target.style.height = "auto";
-                  target.style.height = Math.min(target.scrollHeight, 150) + "px";
+                <button
+                  type="button"
+                  onClick={() => setSelectedSource(null)}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    border: "1px solid var(--hairline)",
+                    background: "rgba(255,255,255,0.04)",
+                    color: "var(--ink-soft)",
+                    cursor: "pointer",
+                    fontSize: 18,
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+
+              {/* Source Content */}
+              <div
+                style={{
+                  flex: 1,
+                  overflow: "auto",
+                  padding: 24,
                 }}
-              />
-              <button
-                onClick={sendMessage}
-                disabled={!input.trim() || !file || uploadStatus !== "complete" || loading}
-                className="p-3.5 mb-1 mr-1 rounded-2xl bg-cyan-600 text-white transition-all hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 group shadow-lg"
               >
-                {loading ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <Send className="w-5 h-5 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                )}
-              </button>
-            </div>
-            <div className="text-center mt-3 flex items-center justify-center gap-2 text-xs font-medium text-slate-500">
-              <Sparkles className="w-3 h-3 text-cyan-500" />
-              Intelligence driven by contextual RAG extraction. Verify critical data.
-            </div>
-          </div>
-        </motion.div>
-      </div>
-    </main>
+                <div
+                  style={{
+                    maxWidth: 760,
+                    margin: "0 auto",
+                    borderRadius: 12,
+                    border: "1px solid var(--hairline)",
+                    background: "rgba(255,255,255,0.025)",
+                    padding: 24,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      marginBottom: 18,
+                      paddingBottom: 12,
+                      borderBottom: "1px solid var(--hairline)",
+                    }}
+                  >
+                    <FileText size={15} color="var(--blush)" />
+
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "var(--blush)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.08em",
+                      }}
+                    >
+                      Retrieved Document Source
+                    </span>
+                  </div>
+
+                  <p
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 1.8,
+                      color: "var(--ink-soft)",
+                      whiteSpace: "pre-wrap",
+                    }}
+                  >
+                    {selectedSource.text}
+                  </p>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

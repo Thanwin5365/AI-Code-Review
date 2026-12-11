@@ -8,7 +8,7 @@ import { ASSISTANT_SYSTEM_PROMPT } from "@/lib/assistant/prompts";
 import { classifyWithAI } from "@/lib/assistant/ai-classifier";
 export async function POST(request: Request) {
   try {
-    const { messages, documentText } = await request.json();
+    const { messages, documentText, documentId } = await request.json();
 
 if (!messages || messages.length === 0) {
   return NextResponse.json(
@@ -97,7 +97,16 @@ if (
   questionType === "document" ||
   questionType === "reasoning"
 ) {
-  const retrievedChunks = await searchChunks(question);
+  if (!documentId) {
+  return NextResponse.json(
+    {
+      success: false,
+      error: "Document ID is missing.",
+    },
+    { status: 400 }
+  );
+}
+  const retrievedChunks = await searchChunks(question, documentId);
   context = retrievedChunks.join("\n\n");
 }
 

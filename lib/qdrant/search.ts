@@ -1,10 +1,20 @@
 import { generateEmbedding } from "@/lib/embeddings/generate";
 
-export async function searchChunks(question: string) {
-  // Generate embedding for the user's question
+export interface SearchResult {
+  text: string;
+  score: number;
+  documentId: string;
+  documentName: string;
+  pageNumber: number;
+  chunkIndex: number;
+}
+
+export async function searchChunks(
+  question: string,
+  documentId: string
+): Promise<SearchResult[]> {
   const vector = await generateEmbedding(question);
 
-  // Search Qdrant
   const response = await fetch(
     "http://127.0.0.1:6333/collections/documents/points/search",
     {
@@ -14,8 +24,19 @@ export async function searchChunks(question: string) {
       },
       body: JSON.stringify({
         vector,
-        limit: 3,
+        limit: 5,
         with_payload: true,
+
+        filter: {
+          must: [
+            {
+              key: "documentId",
+              match: {
+                value: documentId,
+              },
+            },
+          ],
+        },
       }),
     }
   );
@@ -26,7 +47,14 @@ export async function searchChunks(question: string) {
 
   const data = await response.json();
 
-  return data.result.map(
-    (item: any) => item.payload.text
-  );
+  console.log("🔵 RAW QDRANT RESULT:", data.result);
+
+  return data.result.map((item: any) => ({
+    text: item.payload.text,
+    score: item.score,
+    documentId: item.payload.documentId,
+    documentName: item.payload.documentName,
+    pageNumber: item.payload.pageNumber,
+    chunkIndex: item.payload.chunkIndex,
+  }));
 }

@@ -1,18 +1,51 @@
+export interface DocumentChunk {
+  text: string;
+  pageNumber: number;
+  chunkIndex: number;
+}
+
+export interface DocumentPage {
+  pageNumber?: number;
+  page?: number;
+  text?: string;
+}
+
 export function chunkText(
-  text: string,
+  pages: DocumentPage[],
   chunkSize = 800,
   overlap = 150
-): string[] {
-  const chunks: string[] = [];
+): DocumentChunk[] {
+  const chunks: DocumentChunk[] = [];
 
-  let start = 0;
+  let globalChunkIndex = 0;
 
-  while (start < text.length) {
-    const end = start + chunkSize;
+  for (const page of pages) {
+    const pageNumber = page.pageNumber ?? page.page ?? 1;
+    const pageText = page.text ?? "";
 
-    chunks.push(text.slice(start, end));
+    if (!pageText.trim()) {
+      continue;
+    }
 
-    start += chunkSize - overlap;
+    let start = 0;
+
+    while (start < pageText.length) {
+      const end = start + chunkSize;
+
+      const text = pageText.slice(start, end);
+
+      if (text.trim().length > 0) {
+        chunks.push({
+          text,
+          pageNumber,
+          chunkIndex: globalChunkIndex,
+        });
+
+        globalChunkIndex++;
+      }
+
+      start += chunkSize - overlap;
+    }
   }
 
   return chunks;

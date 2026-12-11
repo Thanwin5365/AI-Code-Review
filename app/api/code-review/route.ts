@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getGitHubAccessToken } from "@/lib/auth/github-session";
 import {
   scanRepository,
   type RepositoryFile,
@@ -508,12 +509,15 @@ function selectImpactAwareRepositoryFiles(
     });
   }
 
+ 
   // --------------------------------------------------
   // PRIORITY 2 - IMPACT-ANALYZED FILES
   // --------------------------------------------------
 
   for (const impact of repositoryImpacts) {
-    const file = repositoryFiles.find((item) => item.path === impact.file);
+    const file = repositoryFiles.find(
+      (item) => item.path === impact.file
+    );
 
     if (!file) {
       continue;
@@ -525,7 +529,6 @@ function selectImpactAwareRepositoryFiles(
     }
 
     let priority = impact.impactScore;
-
     let reason = "Repository impact analysis";
 
     if (impact.directDependents.length > 0) {
@@ -552,8 +555,64 @@ function selectImpactAwareRepositoryFiles(
       priority,
       reason,
     });
+  } // PRIORITY 2 LOOP ENDS HERE
+
+
+  // --------------------------------------------------
+  // PRIORITY 3 - ALL REMAINING REPOSITORY SOURCE FILES
+  // --------------------------------------------------
+
+  const sourceExtensions = [
+    ".ts", ".tsx", ".js", ".jsx",
+    ".cs", ".csproj", ".sql", ".json",
+    ".html", ".css", ".scss", ".py",
+    ".dart", ".xml", ".yml", ".yaml"
+  ];
+
+  const excludedDirectories = [
+    "node_modules/",
+    "bin/",
+    "obj/",
+    "dist/",
+    "build/",
+    ".next/",
+    "coverage/",
+    ".git/"
+  ];
+
+  for (const file of repositoryFiles) {
+    if (selected.has(file.path)) {
+      continue;
+    }
+
+    const path = file.path.toLowerCase();
+
+    const isSourceFile = sourceExtensions.some(
+      (extension) => path.endsWith(extension)
+    );
+
+    const normalizedPath = path.replace(/\\/g, "/");
+
+const isExcluded = excludedDirectories.some(
+  (directory) => normalizedPath.includes(`/${directory}`) ||
+                 normalizedPath.startsWith(directory)
+);
+
+    if (!isSourceFile || isExcluded || !file.content) {
+      continue;
+    }
+
+    selected.set(file.path, {
+      path: file.path,
+      content: file.content,
+      priority: 100,
+      reason: "Full repository source code analysis"
+    });
   }
 
+
+
+ 
   // --------------------------------------------------
   // SORT BY IMPACT
   // --------------------------------------------------
@@ -638,8 +697,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const githubToken = process.env.GITHUB_TOKEN;
-    const geminiApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    let githubToken: string;
+
+try {
+  githubToken = await getGitHubAccessToken();
+} catch (error) {
+  console.error("GitHub authentication error:", error);
+
+  return NextResponse.json(
+    {
+      success: false,
+      error:
+        "GitHub is not connected or your session has expired. Please connect your GitHub account again.",
+      code: "GITHUB_NOT_CONNECTED",
+    },
+    { status: 401 },
+  );
+}
+
+const geminiApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 
     const geminiModel = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 
@@ -1792,7 +1868,7 @@ If there are no real problems:
 "findings": []
 
 ==================================================
-CHANGED CODE
+REPOSITORY SOURCE CODE
 ==================================================
 
 ${impactAwareContext.files

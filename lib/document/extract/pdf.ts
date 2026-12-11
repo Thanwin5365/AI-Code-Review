@@ -1,4 +1,17 @@
-export async function extractPdf(file: File): Promise<string> {
+export interface ExtractedPdfPage {
+  pageNumber: number;
+  text: string;
+}
+
+export interface ExtractedPdf {
+  text: string;
+  filename: string;
+  pages: ExtractedPdfPage[];
+}
+
+export async function extractPdf(
+  file: File
+): Promise<ExtractedPdf> {
   const formData = new FormData();
 
   formData.append("file", file);
@@ -17,8 +30,6 @@ export async function extractPdf(file: File): Promise<string> {
   console.log(responseText);
 
   if (!response.ok) {
-    console.error("Python PDF service error:", responseText);
-
     throw new Error(
       `Python PDF extraction failed: ${responseText}`
     );
@@ -28,10 +39,7 @@ export async function extractPdf(file: File): Promise<string> {
 
   try {
     data = JSON.parse(responseText);
-  } catch (error) {
-    console.error("Python returned invalid JSON:");
-    console.error(responseText);
-
+  } catch {
     throw new Error(
       "Python PDF service returned invalid JSON."
     );
@@ -43,5 +51,14 @@ export async function extractPdf(file: File): Promise<string> {
     );
   }
 
-  return data.text;
+  return {
+    text: data.text,
+    filename: data.filename,
+    pages: data.pageData.map(
+      (page: { page: number; text: string }) => ({
+        pageNumber: page.page,
+        text: page.text,
+      })
+    ),
+  };
 }

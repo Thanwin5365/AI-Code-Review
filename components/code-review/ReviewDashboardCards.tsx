@@ -28,12 +28,62 @@ type DependencyGraphData = {
   circularDependencies: string[][];
 };
 
+type RepositoryImpact = {
+  file: string;
+  impactLevel: "low" | "medium" | "high" | "critical";
+  impactScore: number;
+  directDependents: string[];
+  indirectDependents: string[];
+  directDependencies: string[];
+  apiDependents: string[];
+  exportDependents: string[];
+  reasons: string[];
+};
+
+type BuildValidation = {
+  status: "passed" | "failed" | "skipped";
+  command: string;
+  durationMs: number;
+  output: string;
+  error?: string;
+};
+
+type TestValidation = {
+  status: "passed" | "failed" | "skipped";
+  command: string;
+  durationMs: number;
+  output: string;
+  error?: string;
+  testScript?: string;
+};
+
 type ReviewDashboardCardsProps = {
   dependencyGraph?: DependencyGraphData | null;
+  repositoryImpacts?: RepositoryImpact[];
+  buildValidation?: BuildValidation | null;
+  testValidation?: TestValidation | null;
+  reviewedFilesCount?: number;
 };
+
+function validationBadge(status?: "passed" | "failed" | "skipped") {
+  if (status === "passed") {
+    return { label: "Passed", className: "text-green-400" };
+  }
+  if (status === "failed") {
+    return { label: "Failed", className: "text-red-400" };
+  }
+  if (status === "skipped") {
+    return { label: "Skipped", className: "text-zinc-400" };
+  }
+  return { label: "—", className: "text-zinc-500" };
+}
 
 export default function ReviewDashboardCards({
   dependencyGraph,
+  repositoryImpacts,
+  buildValidation,
+  testValidation,
+  reviewedFilesCount,
 }: ReviewDashboardCardsProps) {
   const [graphOpen, setGraphOpen] = useState(false);
 
@@ -42,6 +92,11 @@ export default function ReviewDashboardCards({
     edges: [],
     circularDependencies: [],
   };
+
+  const impacts = repositoryImpacts ?? [];
+
+  const buildBadge = validationBadge(buildValidation?.status);
+  const testBadge = validationBadge(testValidation?.status);
 
   return (
     <>
@@ -64,7 +119,7 @@ export default function ReviewDashboardCards({
             </div>
 
             <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-sm text-cyan-300">
-              {graph.nodes.length}
+              {reviewedFilesCount ?? 0}
             </span>
           </div>
 
@@ -100,12 +155,16 @@ export default function ReviewDashboardCards({
             </div>
 
             <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-3 py-1 text-sm text-orange-300">
-              {graph.edges.length} Relations
+              {impacts.length} Files
             </span>
           </div>
 
           <div className="mt-6 flex justify-end">
-            <button className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-white transition hover:bg-zinc-800">
+            <button
+              disabled
+              title="Coming in Step 2"
+              className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-500 transition cursor-not-allowed opacity-60"
+            >
               Show
             </button>
           </div>
@@ -131,14 +190,20 @@ export default function ReviewDashboardCards({
                 </p>
 
                 <p className="text-sm text-zinc-500">
-                  Production build status
+                  {buildValidation?.command || "Production build status"}
                 </p>
               </div>
             </div>
 
-            <p className="mt-5 text-2xl font-semibold text-green-400">
-              Passed
+            <p className={`mt-5 text-2xl font-semibold ${buildBadge.className}`}>
+              {buildBadge.label}
             </p>
+
+            {buildValidation?.durationMs !== undefined && (
+              <p className="mt-1 text-xs text-zinc-600">
+                {(buildValidation.durationMs / 1000).toFixed(1)}s
+              </p>
+            )}
           </div>
 
           <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5">
@@ -153,14 +218,20 @@ export default function ReviewDashboardCards({
                 </p>
 
                 <p className="text-sm text-zinc-500">
-                  Automated test results
+                  {testValidation?.testScript || testValidation?.command || "Automated test results"}
                 </p>
               </div>
             </div>
 
-            <p className="mt-5 text-2xl font-semibold text-white">
-              42 / 45
+            <p className={`mt-5 text-2xl font-semibold ${testBadge.className}`}>
+              {testBadge.label}
             </p>
+
+            {testValidation?.durationMs !== undefined && (
+              <p className="mt-1 text-xs text-zinc-600">
+                {(testValidation.durationMs / 1000).toFixed(1)}s
+              </p>
+            )}
           </div>
         </div>
       </div>

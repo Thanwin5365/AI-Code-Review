@@ -1,3 +1,4 @@
+
 import { execFile } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
@@ -28,10 +29,30 @@ export type TestValidationResult = {
   testScript?: string;
 };
 
-function getRepositoryUrl(
-  repository: string,
-): string {
+function getRepositoryUrl(repository: string): string {
   return `https://github.com/${repository}.git`;
+}
+
+/**
+ * Configure Git authentication without placing the token
+ * in the Git command-line arguments.
+ *
+ * GitHub accepts a token as the password in HTTP Basic auth.
+ */
+function getGitAuthEnvironment(
+  githubToken: string,
+): NodeJS.ProcessEnv {
+  const credentials = Buffer.from(
+    `x-access-token:${githubToken}`,
+  ).toString("base64");
+
+  return {
+    ...process.env,
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.extraheader",
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${credentials}`,
+    GIT_TERMINAL_PROMPT: "0",
+  };
 }
 
 async function runCommand(
@@ -39,6 +60,7 @@ async function runCommand(
   args: string[],
   cwd: string,
   timeout = 300_000,
+  env?: NodeJS.ProcessEnv,
 ) {
   try {
     const result = await execFileAsync(
@@ -49,6 +71,7 @@ async function runCommand(
         timeout,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
+        env: env ?? process.env,
       },
     );
 
@@ -88,10 +111,7 @@ async function detectPackageManager(
 ): Promise<"npm" | "pnpm" | "yarn"> {
   try {
     await fs.access(
-      path.join(
-        repositoryPath,
-        "pnpm-lock.yaml",
-      ),
+      path.join(repositoryPath, "pnpm-lock.yaml"),
     );
 
     return "pnpm";
@@ -99,10 +119,7 @@ async function detectPackageManager(
 
   try {
     await fs.access(
-      path.join(
-        repositoryPath,
-        "yarn.lock",
-      ),
+      path.join(repositoryPath, "yarn.lock"),
     );
 
     return "yarn";
@@ -113,18 +130,12 @@ async function detectPackageManager(
 
 async function installDependencies(
   repositoryPath: string,
-  packageManager:
-    | "npm"
-    | "pnpm"
-    | "yarn",
+  packageManager: "npm" | "pnpm" | "yarn",
 ) {
   if (packageManager === "pnpm") {
     return runCommand(
       "pnpm",
-      [
-        "install",
-        "--frozen-lockfile",
-      ],
+      ["install", "--frozen-lockfile"],
       repositoryPath,
     );
   }
@@ -132,20 +143,14 @@ async function installDependencies(
   if (packageManager === "yarn") {
     return runCommand(
       "yarn",
-      [
-        "install",
-        "--frozen-lockfile",
-      ],
+      ["install", "--frozen-lockfile"],
       repositoryPath,
     );
   }
 
   try {
     await fs.access(
-      path.join(
-        repositoryPath,
-        "package-lock.json",
-      ),
+      path.join(repositoryPath, "package-lock.json"),
     );
 
     return runCommand(
@@ -162,12 +167,6 @@ async function installDependencies(
   }
 }
 
-/**
- * Tests are intentionally skipped for now.
- *
- * We will implement automatic test detection
- * and execution in the next step.
- */
 function skippedTests(
   reason: string,
 ): TestValidationResult {
@@ -178,6 +177,7 @@ function skippedTests(
     output: reason,
   };
 }
+
 async function runRepositoryTests(
   repositoryPath: string,
   packageManager: "npm" | "pnpm" | "yarn",
@@ -196,34 +196,29 @@ async function runRepositoryTests(
       "package.json",
     );
 
-    const packageJsonContent =
-      await fs.readFile(
-        packageJsonPath,
-        "utf-8",
-      );
+    const packageJsonContent = await fs.readFile(
+      packageJsonPath,
+      "utf-8",
+    );
 
-    packageJson =
-      JSON.parse(packageJsonContent);
+    packageJson = JSON.parse(packageJsonContent);
   } catch {
     return {
       status: "skipped",
       command: "test",
-      durationMs:
-        Date.now() - startedAt,
+      durationMs: Date.now() - startedAt,
       output:
         "Tests skipped because package.json could not be read.",
     };
   }
 
-  const testScript =
-    packageJson.scripts?.test;
+  const testScript = packageJson.scripts?.test;
 
   if (!testScript) {
     return {
       status: "skipped",
       command: "test",
-      durationMs:
-        Date.now() - startedAt,
+      durationMs: Date.now() - startedAt,
       output:
         "Tests skipped because the repository does not define a test script.",
     };
@@ -243,43 +238,24 @@ async function runRepositoryTests(
     args = ["test"];
   }
 
-  console.log(
-    "Running repository tests...",
-  );
+  console.log("Running repository tests...");
+  console.log("Test script:", testScript);
 
-  console.log(
-    "Test script:",
-    testScript,
+  const result = await runCommand(
+    command,
+    args,
+    repositoryPath,
+    600_000,
   );
-
-  const result =
-    await runCommand(
-      command,
-      args,
-      repositoryPath,
-      600_000,
-    );
 
   return {
-    status: result.success
-      ? "passed"
-      : "failed",
-
-    command:
-      `${command} ${args.join(" ")}`,
-
-    durationMs:
-      Date.now() - startedAt,
-
-    output:
-      result.output,
-
-    error:
-      result.success
-        ? undefined
-        : result.error ||
-          "Test execution failed.",
-
+    status: result.success ? "passed" : "failed",
+    command: `${command} ${args.join(" ")}`,
+    durationMs: Date.now() - startedAt,
+    output: result.output,
+    error: result.success
+      ? undefined
+      : result.error || "Test execution failed.",
     testScript,
   };
 }
@@ -294,83 +270,72 @@ export async function validateRepositoryBuild(
 }> {
   const startedAt = Date.now();
 
-  const temporaryDirectory =
-    await fs.mkdtemp(
-      path.join(
-        os.tmpdir(),
-        "code-review-",
-      ),
-    );
+  const temporaryDirectory = await fs.mkdtemp(
+    path.join(os.tmpdir(), "code-review-"),
+  );
 
-  const repositoryPath =
-    path.join(
-      temporaryDirectory,
-      "repository",
-    );
+  const repositoryPath = path.join(
+    temporaryDirectory,
+    "repository",
+  );
 
   try {
-    console.log(
-      "========================================",
-    );
+    console.log("========================================");
+    console.log("BUILD VALIDATION");
+    console.log("========================================");
 
-    console.log(
-      "BUILD VALIDATION",
-    );
+    console.log("Repository:", repository);
+    console.log("Commit:", commitSha);
 
-    console.log(
-      "========================================",
-    );
+    if (!githubToken?.trim()) {
+      return {
+        build: {
+          status: "failed",
+          command: "git clone",
+          durationMs: Date.now() - startedAt,
+          output: "",
+          error: "GitHub authentication token is missing.",
+        },
+        tests: skippedTests(
+          "Tests skipped because GitHub authentication is missing.",
+        ),
+      };
+    }
 
-    console.log(
-      "Repository:",
-      repository,
-    );
-
-    console.log(
-      "Commit:",
-      commitSha,
-    );
+    // Prepare authentication for ALL Git network operations.
+    const gitEnvironment = getGitAuthEnvironment(githubToken);
 
     /*
-     * ----------------------------------------
      * STEP 1 - CLONE REPOSITORY
-     * ----------------------------------------
      */
 
-    console.log(
-      "Cloning repository...",
-    );
+    console.log("Cloning repository...");
 
-    const cloneResult =
-      await runCommand(
-        "git",
-        [
-          "-c",
-          `http.extraheader=Authorization: Bearer ${githubToken}`,
-          "clone",
-          "--depth",
-          "1",
-          "--no-single-branch",
-          getRepositoryUrl(repository),
-          repositoryPath,
-        ],
-        temporaryDirectory,
-      );
+    const cloneResult = await runCommand(
+      "git",
+      [
+        "clone",
+        "--depth",
+        "1",
+        "--no-single-branch",
+        getRepositoryUrl(repository),
+        repositoryPath,
+      ],
+      temporaryDirectory,
+      300_000,
+      gitEnvironment,
+    );
 
     if (!cloneResult.success) {
       return {
         build: {
           status: "failed",
           command: "git clone",
-          durationMs:
-            Date.now() - startedAt,
-          output:
-            cloneResult.output,
+          durationMs: Date.now() - startedAt,
+          output: cloneResult.output,
           error:
-            cloneResult.error ||
-            "Unable to clone repository.",
+            "Unable to clone repository. Check GitHub access permissions and repository URL.",
         },
-
         tests: skippedTests(
           "Tests skipped because the repository could not be cloned.",
         ),
@@ -378,43 +343,35 @@ export async function validateRepositoryBuild(
     }
 
     /*
-     * ----------------------------------------
      * STEP 2 - FETCH PR COMMIT
-     * ----------------------------------------
      */
 
-    console.log(
-      "Checking out PR commit...",
-    );
+    console.log("Checking out PR commit...");
 
-    const checkoutResult =
-      await runCommand(
-        "git",
-        [
-          "fetch",
-          "--depth",
-          "1",
-          "origin",
-          commitSha,
-        ],
-        repositoryPath,
-      );
+    const checkoutResult = await runCommand(
+      "git",
+      [
+        "fetch",
+        "--depth",
+        "1",
+        "origin",
+        commitSha,
+      ],
+      repositoryPath,
+      300_000,
+      gitEnvironment,
+    );
 
     if (!checkoutResult.success) {
       return {
         build: {
           status: "failed",
-          command:
-            `git fetch ${commitSha}`,
-          durationMs:
-            Date.now() - startedAt,
-          output:
-            checkoutResult.output,
+          command: `git fetch ${commitSha}`,
+          durationMs: Date.now() - startedAt,
+          output: checkoutResult.output,
           error:
-            checkoutResult.error ||
-            "Unable to fetch PR commit.",
+            "Unable to fetch PR commit. The commit may belong to a fork or may not be available from the base repository.",
         },
-
         tests: skippedTests(
           "Tests skipped because the PR commit could not be fetched.",
         ),
@@ -422,39 +379,30 @@ export async function validateRepositoryBuild(
     }
 
     /*
-     * ----------------------------------------
      * STEP 3 - CHECKOUT EXACT COMMIT
-     * ----------------------------------------
      */
 
-    const checkoutCommitResult =
-      await runCommand(
-        "git",
-        [
-          "checkout",
-          "--detach",
-          commitSha,
-        ],
-        repositoryPath,
-      );
+    const checkoutCommitResult = await runCommand(
+      "git",
+      [
+        "checkout",
+        "--detach",
+        commitSha,
+      ],
+      repositoryPath,
+    );
 
-    if (
-      !checkoutCommitResult.success
-    ) {
+    if (!checkoutCommitResult.success) {
       return {
         build: {
           status: "failed",
-          command:
-            `git checkout ${commitSha}`,
-          durationMs:
-            Date.now() - startedAt,
-          output:
-            checkoutCommitResult.output,
+          command: `git checkout ${commitSha}`,
+          durationMs: Date.now() - startedAt,
+          output: checkoutCommitResult.output,
           error:
             checkoutCommitResult.error ||
             "Unable to checkout PR commit.",
         },
-
         tests: skippedTests(
           "Tests skipped because the PR commit could not be checked out.",
         ),
@@ -462,60 +410,42 @@ export async function validateRepositoryBuild(
     }
 
     /*
-     * ----------------------------------------
      * STEP 4 - DETECT PACKAGE MANAGER
-     * ----------------------------------------
      */
 
-    const packageManager =
-      await detectPackageManager(
-        repositoryPath,
-      );
-
-    console.log(
-      "Package manager:",
-      packageManager,
+    const packageManager = await detectPackageManager(
+      repositoryPath,
     );
+
+    console.log("Package manager:", packageManager);
 
     /*
-     * ----------------------------------------
      * STEP 5 - INSTALL DEPENDENCIES
-     * ----------------------------------------
      */
 
-    console.log(
-      "Installing dependencies...",
-    );
+    console.log("Installing dependencies...");
 
-    const installResult =
-      await installDependencies(
-        repositoryPath,
-        packageManager,
-      );
+    const installResult = await installDependencies(
+      repositoryPath,
+      packageManager,
+    );
 
     if (!installResult.success) {
       return {
         build: {
           status: "failed",
-
           command:
             packageManager === "pnpm"
               ? "pnpm install --frozen-lockfile"
               : packageManager === "yarn"
                 ? "yarn install --frozen-lockfile"
                 : "npm ci / npm install",
-
-          durationMs:
-            Date.now() - startedAt,
-
-          output:
-            installResult.output,
-
+          durationMs: Date.now() - startedAt,
+          output: installResult.output,
           error:
             installResult.error ||
             "Dependency installation failed.",
         },
-
         tests: skippedTests(
           "Tests skipped because dependency installation failed.",
         ),
@@ -523,14 +453,10 @@ export async function validateRepositoryBuild(
     }
 
     /*
-     * ----------------------------------------
      * STEP 6 - RUN PRODUCTION BUILD
-     * ----------------------------------------
      */
 
-    console.log(
-      "Running production build...",
-    );
+    console.log("Running production build...");
 
     const buildCommand =
       packageManager === "pnpm"
@@ -544,16 +470,14 @@ export async function validateRepositoryBuild(
         ? ["run", "build"]
         : ["build"];
 
-    const buildResult =
-      await runCommand(
-        buildCommand,
-        buildArgs,
-        repositoryPath,
-        600_000,
-      );
+    const buildResult = await runCommand(
+      buildCommand,
+      buildArgs,
+      repositoryPath,
+      600_000,
+    );
 
-    const durationMs =
-      Date.now() - startedAt;
+    const durationMs = Date.now() - startedAt;
 
     console.log(
       "Build completed:",
@@ -570,20 +494,13 @@ export async function validateRepositoryBuild(
       return {
         build: {
           status: "failed",
-
-          command:
-            `${buildCommand} ${buildArgs.join(" ")}`,
-
+          command: `${buildCommand} ${buildArgs.join(" ")}`,
           durationMs,
-
-          output:
-            buildResult.output,
-
+          output: buildResult.output,
           error:
             buildResult.error ||
             "Production build failed.",
         },
-
         tests: skippedTests(
           "Tests skipped because the production build failed.",
         ),
@@ -591,41 +508,30 @@ export async function validateRepositoryBuild(
     }
 
     /*
-     * ----------------------------------------
      * BUILD PASSED
-     * ----------------------------------------
      */
 
-    console.log(
-      "Production build passed.",
+    console.log("Production build passed.");
+
+    const testResult = await runRepositoryTests(
+      repositoryPath,
+      packageManager,
     );
 
-    const testResult =
-  await runRepositoryTests(
-    repositoryPath,
-    packageManager,
-  );
+    console.log(
+      "Tests completed:",
+      testResult.status,
+    );
 
-console.log(
-  "Tests completed:",
-  testResult.status,
-);
-
-return {
-  build: {
-    status: "passed",
-
-    command:
-      `${buildCommand} ${buildArgs.join(" ")}`,
-
-    durationMs,
-
-    output:
-      buildResult.output,
-  },
-
-  tests: testResult,
-};
+    return {
+      build: {
+        status: "passed",
+        command: `${buildCommand} ${buildArgs.join(" ")}`,
+        durationMs,
+        output: buildResult.output,
+      },
+      tests: testResult,
+    };
   } catch (error) {
     const message =
       error instanceof Error
@@ -635,27 +541,18 @@ return {
     return {
       build: {
         status: "failed",
-
-        command:
-          "build validation",
-
-        durationMs:
-          Date.now() - startedAt,
-
+        command: "build validation",
+        durationMs: Date.now() - startedAt,
         output: "",
-
         error: message,
       },
-
       tests: skippedTests(
         "Tests skipped because build validation failed.",
       ),
     };
   } finally {
     /*
-     * ----------------------------------------
      * CLEANUP
-     * ----------------------------------------
      */
 
     try {
@@ -673,8 +570,6 @@ return {
       );
     }
 
-    console.log(
-      "========================================",
-    );
+    console.log("========================================");
   }
 }

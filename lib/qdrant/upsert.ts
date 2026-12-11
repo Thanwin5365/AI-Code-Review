@@ -1,12 +1,26 @@
+export interface DocumentChunk {
+  text: string;
+  pageNumber: number;
+  chunkIndex: number;
+}
+
 export async function upsertChunks(
-  chunks: string[],
-  embeddings: number[][]
+  chunks: DocumentChunk[],
+  embeddings: number[][],
+  documentId: string,
+  documentName: string
 ) {
   const points = chunks.map((chunk, index) => ({
-    id: index + 1,
+    id: crypto.randomUUID(),
+
     vector: embeddings[index],
+
     payload: {
-      text: chunk,
+      text: chunk.text,
+      documentId,
+      documentName,
+      pageNumber: chunk.pageNumber,
+      chunkIndex: chunk.chunkIndex,
     },
   }));
 
@@ -27,5 +41,7 @@ export async function upsertChunks(
     throw new Error(await response.text());
   }
 
-  console.log("✅ Chunks stored in Qdrant");
+  console.log(
+    `✅ ${points.length} chunks stored for document: ${documentName}`
+  );
 }
