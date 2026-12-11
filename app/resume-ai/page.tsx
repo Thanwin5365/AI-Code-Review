@@ -905,20 +905,7 @@ export default function ResumeAI() {
                     </div>
                   </button>
 
-                  <button
-                    onClick={() => {
-                      localStorage.setItem("resume", resumeText);
-                      router.push("/interview/voice");
-                    }}
-                    className="btn btn--ink"
-                    style={{ flexDirection: "column", padding: "18px 12px", borderRadius: 16, gap: 10 }}
-                  >
-                    <Mic size={20} color="#c4b5fd" />
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 500, color: "var(--ink)" }}>Voice Protocol</div>
-                      <div style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 2 }}>Real-time neural audio</div>
-                    </div>
-                  </button>
+                  <
                 </div>
               </motion.div>
             </motion.div>
