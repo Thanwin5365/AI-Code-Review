@@ -6,12 +6,9 @@ export async function POST(request: Request) {
 
     const file = formData.get("file") as File;
 
-    if (!file) {
-      return NextResponse.json(
-        { error: "No file uploaded" },
-        { status: 400 }
-      );
-    }
+    if (file.size > 10 * 1024 * 1024) {
+  console.log("Large file uploaded");
+}
 
     return NextResponse.json({
       success: true,
