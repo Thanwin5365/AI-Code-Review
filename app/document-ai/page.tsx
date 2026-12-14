@@ -3,9 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
-import { Document, Page, pdfjs } from "react-pdf";
-import "react-pdf/dist/Page/TextLayer.css";
-import "react-pdf/dist/Page/AnnotationLayer.css";
+
 
 import {
   Send,
@@ -33,10 +31,7 @@ import {
   Target,
   Zap,
 } from "lucide-react";
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  "pdfjs-dist/build/pdf.worker.min.mjs",
-  import.meta.url
-).toString();
+
 
 /* ============================================================
    TYPES (preserved)
@@ -95,14 +90,7 @@ const NAV_TOOLS = [
    COMPONENT
 ============================================================ */
 export default function DocumentAI() {
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
-    import.meta.url,
-  ).toString();
-    useEffect(() => {
-    pdfjs.GlobalWorkerOptions.workerSrc =
-      `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
-  }, []);
+    
   /* ── FILE STATE (preserved) ── */
   const [file, setFile] = useState<File | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
