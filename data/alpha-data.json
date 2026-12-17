@@ -73,7 +73,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/careers/",
+    "url": "https://www.alpha.ae/about-us/careers/",
     "title": "Careers - Alpha Data",
     "headings": [
       "Careers"
@@ -216,6 +216,52 @@
     ]
   },
   {
+    "url": "https://www.alpha.ae/solutions/aws-services/classpulse-agentic-ai/",
+    "title": "Classpulse Agentic AI - Alpha Data",
+    "headings": [
+      "Classpulse Agentic AI"
+    ],
+    "paragraphs": [
+      "Alpha Data",
+      "An agentic and generative AI platform that helps schools, universities and other education institutions spot disengagement early, act on it consistently, and keep staff in control of every decision.",
+      "Schools and universities need to notice when a student starts to pull away, but the signals are scattered. Attendance sits in the Student Information System, explanations arrive by email, and policies live in documents. Teachers, advisors and administrators piece it together by hand.",
+      "Manual review does not scale as student numbers grow. Warning signs are found late, and similar cases are often handled differently by different staff.",
+      "Student data is sensitive. Any AI used in student support has to be secure, auditable, kept in-country, and must never replace human judgment on decisions that affect a student.",
+      "ClassPulse is Alpha Data’s agentic AI solution for student success, built on AWS serverless services and Amazon Bedrock. It watches attendance events as they happen, scores each student’s risk, and reaches out when engagement drops.",
+      "When a student explains an absence, Amazon Nova Pro on Amazon Bedrock reads the explanation against the institution’s own attendance policy. ClassPulse then recommends the next step, drafts the case summary and messages, and routes anything sensitive or high-risk to an authorized staff member for approval.",
+      "The platform runs in the AWS UAE Region (me-central-1), so student data and AI processing stay in the country. Alpha Data designs, deploys and supports it end to end.",
+      "Attendance events arrive from the Student Information System through a secure API.",
+      "The Attendance Analysis Agent scores each case LOW, MEDIUM or HIGH risk using configurable thresholds.",
+      "The Notification Agent contacts the student, or their parent or guardian, by email or SMS with a secure, single-use link to explain the absence.",
+      "The Explanation Analysis Agent uses Amazon Nova Pro, with Amazon Bedrock Guardrails, to classify the explanation against the institution’s policy.",
+      "The Decision Agent recommends an outcome. High-risk, sensitive or adverse cases always go to a teacher, advisor or administrator for approval.",
+      "Every event, recommendation and staff decision is logged for review and continuous improvement.",
+      "ClassPulse is a serverless, event-driven architecture. Attendance events enter through Amazon API Gateway and are buffered in Amazon SQS. AWS Step Functions then orchestrates four specialized agents running on AWS Lambda.",
+      "Only the Explanation Analysis Agent calls the foundation model, Amazon Nova Pro on Amazon Bedrock, invoked in-Region with Amazon Bedrock Guardrails on every request. Case data lives in Amazon DynamoDB and policy documents in Amazon S3. Authorized staff review escalated cases in a secure dashboard, and the workflow waits for their decision.",
+      "When a student explains an absence, Amazon Nova Pro on Amazon Bedrock reads the explanation against the institution’s own attendance policy. ClassPulse then recommends the next step, drafts the case summary and messages, and routes anything sensitive or high-risk to an authorized staff member for approval.",
+      "The platform runs in the AWS UAE Region (me-central-1), so student data and AI processing stay in the country. Alpha Data designs, deploys and supports it end to end.",
+      "Human in the loop",
+      "Data stays in the UAE",
+      "Guarded AI",
+      "Least-privilege access",
+      "Encrypted end-to-end",
+      "Fully auditable",
+      "Risk patterns are flagged as attendance is recorded, not weeks later.",
+      "Routine monitoring, outreach and case preparation are automated, so staff focus on students.",
+      "Every case is assessed against the same institutional policy, with the reasoning recorded.",
+      "AI prepares the case; people make the decisions that matter.",
+      "Serverless services grow with student numbers without extra infrastructure to manage.",
+      "In-country processing, encryption and a full audit trail support institutional data protection requirements.",
+      "Continuous LOW / MEDIUM / HIGH risk scoring across classes, grades, courses and cohorts.",
+      "AI reads student explanations and checks them against policy before a staff member sees them.",
+      "Structured case summaries, suggested interventions and one-click approval for teachers, advisors and counselors.",
+      "Timely, personalized email and SMS messages to students or parents, drafted by AI and sent on approval.",
+      "See how Alpha Data designed ClassPulse for IIT Delhi – Abu Dhabi to help its academic teams monitor student engagement and step in earlier.",
+      "See how ClassPulse combines agentic workflows and generative AI on AWS to help schools and universities identify at-risk students early, apply attendance policy consistently and keep staff in control. The brief covers the architecture, security and responsible AI controls, and the pilot approach.",
+      "Ready to see how agentic AI can support student success at your institution? Talk to our AWS team about a ClassPulse pilot."
+    ]
+  },
+  {
     "url": "https://www.alpha.ae/solutions/aws-services/aws-systems-manager/",
     "title": "AWS Systems Manager - Alpha Data",
     "headings": [
@@ -319,12 +365,12 @@
       "If you’re ready to move from cloud chaos to cloud control — with governance, security and sovereignty built-in — reach out to us. Let us show you how our AWS Control Tower solution can accelerate your journey, reduce risk and empower your organization to innovate with confidence."
     ]
   },
-  { 
+  {
     "url": "https://www.alpha.ae/solutions/aws-services/aws-lambda/",
     "title": "AWS Lambda - Alpha Data",
     "headings": [
       "AWS Lambda"
-    ],  
+    ],
     "paragraphs": [
       "Alpha Data",
       "Welcome to the world of AWS Lambda, where serverless computing transforms how you build and scale applications! As an AWS Advanced Partner, we’re thrilled to introduce you to the groundbreaking capabilities of AWS Lambda and how it can revolutionize your application development. We’ll guide you through the key features, benefits, and best practices of AWS Lambda, and demonstrate how partnering with us can elevate your development process and enable you to achieve unparalleled agility and innovation.",
@@ -1178,7 +1224,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/solutions/security/cloud-security-solutions/",
+    "url": "https://www.alpha.ae/solutions/security__trashed/cloud-security-solutions/",
     "title": "Cloud Security Solutions - Alpha Data",
     "headings": [
       "Cloud Security Solutions"
@@ -1219,7 +1265,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/solutions/security/application-security-solutions/",
+    "url": "https://www.alpha.ae/solutions/security__trashed/application-security-solutions/",
     "title": "Application Security Solutions - Alpha Data",
     "headings": [
       "Application Security Solutions"
@@ -1268,7 +1314,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/solutions/security/identity-security-solutions/",
+    "url": "https://www.alpha.ae/solutions/security__trashed/identity-security-solutions/",
     "title": "Identity Security Solutions - Alpha Data",
     "headings": [
       "Identity Security Solutions"
@@ -1317,7 +1363,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/solutions/security/digital-forensics-solutions/",
+    "url": "https://www.alpha.ae/solutions/security__trashed/digital-forensics-solutions/",
     "title": "Digital Forensics Solutions - Alpha Data",
     "headings": [
       "Digital Forensics Solutions"
@@ -1354,7 +1400,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/solutions/security/offensive-security-solutions/",
+    "url": "https://www.alpha.ae/solutions/security__trashed/offensive-security-solutions/",
     "title": "Offensive Security Solutions - Alpha Data",
     "headings": [
       "Offensive Security Solutions"
@@ -1402,7 +1448,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/solutions/security/data-security-solutions/",
+    "url": "https://www.alpha.ae/solutions/security__trashed/data-security-solutions/",
     "title": "Data Security Solutions - Alpha Data",
     "headings": [
       "Data Security Solutions"
@@ -1451,7 +1497,7 @@
     ]
   },
   {
-    "url": "https://www.alpha.ae/solutions/security/zero-trust-solutions/",
+    "url": "https://www.alpha.ae/solutions/security__trashed/zero-trust-solutions/",
     "title": "Zero Trust Solutions - Alpha Data",
     "headings": [
       "Zero Trust Solutions"
@@ -1718,11 +1764,45 @@
       "Alpha Data",
       "Alpha Data has a broad portfolio of services that can be offered to a wide-range of customers. Our suite of “Managed Services”, for example, range from hardware support through to proactive 24/7 infrastructure and applications management. Our “Professional Services” help shape the way you develop and run your operations and include a range of services that deliver solutions and transition managed services, on time, on budget and within your agreed criteria. Above all else, Alpha Data aims to understand your issues, innovate where appropriate, and deliver services that adhere to tried and tested methodologies.",
       "Organizations are adopting managed services to streamline operations and cut costs. Alpha Data’s NOC helps clients reduce expenses by over 25% and accelerate revenue by 3+ months. With 24/7 surveillance and strong support, businesses can focus on enhancing user experience and core competencies.",
+      "Empower your business with Alpha Data Managed Services. Leveraging our Cisco-certified expertise across Cloud Calling, Webex Contact Center, Meraki Access, Meraki Security & SD-WAN, and Campus Access, we deliver comprehensive managed services that ensure secure, reliable, and high-performing IT operations. From proactive monitoring and incident management to ongoing optimization and technical support, we help businesses enhance customer experiences, empower a distributed workforce, and build agile, resilient network infrastructures—enabling greater operational efficiency, service continuity, and long-term business success.",
       "Alpha Data offers comprehensive Operation & Maintenance (O&M) services to create reliable and secure IT environments aligned with enterprise infrastructure.",
       "Alpha Data assists enterprises in optimizing their Business Program Management (BPM) functions and governance to enhance workflows. We establish BPM centers of excellence to share best practices and raise awareness of BPM standards. Our approach ensures alignment between business and IT professionals, creating a cohesive governance blueprint that supports organizational strategy.",
       "Alpha Data offers expert information security services, including compliance consultancy for ISO 27001 and ISO 22301, vulnerability assessments, and cyber threat detection. Our focus on SIEM tools and world-class support helps organizations enhance their security posture effectively.",
       "Alpha Data’s team of certified systems administrators and network engineers leverages cutting-edge monitoring tools to meet each client’s unique needs. They are dedicated to providing tailored insights and solutions to effectively address any emerging challenges.",
-      "Alpha Data offers comprehensive security awareness services to protect and maintain enterprise IT systems and proprietary resources. We provide extensive knowledge on safeguarding both physical and informational assets, helping organizations enhance their security measures effectively."
+      "Alpha Data offers comprehensive security awareness services to protect and maintain enterprise IT systems and proprietary resources. We provide extensive knowledge on safeguarding both physical and informational assets, helping organizations enhance their security measures effectively.",
+      "01",
+      "Managed Services",
+      "Organizations are adopting managed services to streamline operations and cut costs. Alpha Data’s NOC helps clients reduce expenses by over 25% and accelerate revenue by 3+ months. With 24/7 surveillance and strong support, businesses can focus on enhancing user experience and core competencies.",
+      "02",
+      "Operation & Maintenance Services",
+      "Technology is key to business success, making a reliable, stable, and secure IT environment essential. Alpha Data’s Operation & Maintenance (O&M) services are built to align with your enterprise’s infrastructure and strategic goals, ensuring seamless operations that drive your business forward.",
+      "03",
+      "Process & Governance Services",
+      "Alpha Data helps enterprises optimize their Business Program Management (BPM) functions and governance to boost workflows. We establish BPM centers of excellence to share best practices and standards, aligning business and IT teams in a cohesive governance blueprint that supports your strategy.",
+      "04",
+      "Information Security Services",
+      "Alpha Data delivers expert information security services, including compliance consultancy for ISO 27001 and ISO 22301, vulnerability assessments and proactive cyber threat detection. Our focus on SIEM tools and world-class support helps organizations enhance their security posture effectively.",
+      "05",
+      "Consulting Services",
+      "Alpha Data’s team of certified systems administrators and network engineers leverages cutting-edge monitoring tools to meet each client’s unique needs. They are fully dedicated to providing tailored insights and practical solutions to proactively and effectively address any emerging challenges.",
+      "06",
+      "Security Awareness Services",
+      "Alpha Data offers comprehensive security awareness services to protect and maintain enterprise IT systems and proprietary resources. We provide extensive knowledge on safeguarding their physical and informational assets, helping organizations enhance their overall security measures effectively.",
+      "07",
+      "Catalyst Center Campus Access",
+      "Alpha Data designs, deploys and operates Cisco Catalyst campus networks that run themselves. With Catalyst 9000 switching, Wi-Fi 6E/7 and Catalyst Center, your new sites roll out faster, stay consistently configured and protect every user and device with policy-driven zero-trust access control.",
+      "08",
+      "Cisco Cloud Calling",
+      "Move your phone system to the cloud with Cisco Webex Calling, delivered by Alpha Data. Give every employee secure, high-quality calling on any device, retire costly on-premises hardware and scale users and sites instantly, all backed by local UAE deployment, user training and dedicated support.",
+      "09",
+      "Cisco Webex Contact Center",
+      "Deliver fast, personalised service on every channel with Cisco Webex Contact Center, delivered by Alpha Data. AI-powered routing, agent assist and real-time insights help your teams resolve more on first contact, while the cloud platform scales with demand and integrates with your existing CRM.",
+      "10",
+      "Cisco Meraki",
+      "Simplify your entire network with Cisco Meraki, delivered by Alpha Data. Manage wireless, switching, security and smart cameras from one cloud dashboard, with zero-touch provisioning, built-in threat protection and deep analytics that reduce IT workload and scale from one location to thousands.",
+      "11",
+      "Meraki Secure SD-WAN",
+      "Connect and protect every branch with Meraki Secure SD-WAN, run by Alpha Data. Replace rigid MPLS with resilient internet links, launch new sites with zero-touch rollout and enforce consistent security everywhere, backed by 24×7 monitoring, SLA-backed operations and one point of accountability."
     ]
   },
   {
@@ -1893,6 +1973,227 @@
       "Alpha Data offers expert information security services, including compliance consultancy for ISO 27001 and ISO 22301, vulnerability assessments, and cyber threat detection. Our focus on SIEM tools and world-class support helps organizations enhance their security posture effectively.",
       "Alpha Data’s team of certified systems administrators and network engineers leverages cutting-edge monitoring tools to meet each client’s unique needs. They are dedicated to providing tailored insights and solutions to effectively address any emerging challenges.",
       "Alpha Data offers comprehensive security awareness services to protect and maintain enterprise IT systems and proprietary resources. We provide extensive knowledge on safeguarding both physical and informational assets, helping organizations enhance their security measures effectively."
+    ]
+  },
+  {
+    "url": "https://www.alpha.ae/services/catalyst-center-campus-access/",
+    "title": "Catalyst Center Campus Access - Alpha Data",
+    "headings": [
+      "Catalyst Center Campus Access",
+      "Automated, secure campus access.",
+      "Smarter Campus Networking,Simplified.",
+      "Product Highlights:"
+    ],
+    "paragraphs": [
+      "Alpha Data",
+      "Catalyst Center Campus Access",
+      "Catalyst switching, Wi-Fi 6E/7 and Catalyst Center, designed and run by Alpha Data",
+      "WHY CHOOSE THIS SOLUTION",
+      "Turn your campus into a policy-driven, observable network. Cisco Catalyst Center automates deployment and upgrades, assures user experience, and enforces access policy, while Alpha Data designs, migrates and operates it.",
+      "01",
+      "Automation",
+      "Plug and Play onboarding, templates and image management replace manual switch-by-switchwork.",
+      "02",
+      "Segmentation",
+      "802.1X, ISE and group-based policy for users, IoT and guests, with optional SD-Access.",
+      "03",
+      "Assurance",
+      "Network, client and application health with AI-assisted issue detection and root cause.",
+      "04",
+      "Life Cycle Control",
+      "Compliance checks, controlled upgrades and visibility of advisories and end-of-life devices.",
+      "Catalyst Center Campus Access",
+      "Catalyst Campus Access",
+      "Meraki MX Security & SD-WAN:",
+      "Contact Us",
+      "Talk to us about a campus assessment, a Wi-Fi 7 refresh or a customised solution.",
+      "Arshad Qasem",
+      "arshad@alpha.ae",
+      "+971 55 386 7900",
+      "Rana Barhoume",
+      "rana@alpha.ae",
+      "+971 55 609 4005"
+    ]
+  },
+  {
+    "url": "https://www.alpha.ae/services/cisco-cloud-calling/",
+    "title": "Cisco Cloud Calling - Alpha Data",
+    "headings": [
+      "Cisco Cloud Calling",
+      "Reliable. Secure.Future-Ready Communication",
+      "Transform YourBusiness Communication",
+      "Key Features:",
+      "Why Alpha Data?"
+    ],
+    "paragraphs": [
+      "Alpha Data",
+      "Cisco Cloud Calling",
+      "Powered by Cisco Webex Calling | Delivered by Alpha Data",
+      "Why Cisco Cloud Calling?",
+      "Cisco Cloud Calling (Webex Calling) provides a modern, flexible, cloud-based phone system designed to simplify communication, enhance collaboration, and reduce operational costs. Perfect for organizations of all sizes looking to modernize their voice infrastructure.",
+      "01",
+      "Cloud Managed Simplicity",
+      "Deploy, manage, and monitor your entire calling environment from a unified Webex Control Hub.",
+      "02",
+      "Enterprise-Grade Security",
+      "03",
+      "Scalable for Any Business",
+      "04",
+      "High-Quality Voice & Reliability",
+      "Carrier-grade calling with global availability and 99.99% uptime.",
+      "04",
+      "Seamless Collaboration",
+      "Cisco Cloud Calling",
+      "Why Cisco Cloud Calling?",
+      "As a trusted Cisco partner, Alpha Data provides:",
+      "01",
+      "End-to-end deployment and migration services",
+      "02",
+      "03",
+      "Telephony integration, onboarding, and user training",
+      "04",
+      "Ongoing optimization and adoption guidance.",
+      "Contact Us",
+      "Arshad Qasem",
+      "arshad@alpha.ae",
+      "+971 55 386 7900",
+      "Rana Barhoume",
+      "rana@alpha.ae",
+      "+971 55 609 4005"
+    ]
+  },
+  {
+    "url": "https://www.alpha.ae/services/cisco-webex-contact-center/",
+    "title": "Cisco Webex Contact Center - Alpha Data",
+    "headings": [
+      "Cisco Webex Contact Center",
+      "Deliver ExceptionalCustomer Experiences",
+      "Modern, Cloud-PoweredCustomer Engagement",
+      "Key Capabilities:",
+      "Why Alpha Data?"
+    ],
+    "paragraphs": [
+      "Alpha Data",
+      "Cisco Webex Contact Center",
+      "Powered by Cisco Webex Contact Center | Delivered by Alpha Data",
+      "Why Webex Contact Center?",
+      "Cisco Webex Contact Center is a next-generation, omnichannel customer experience platform designed to help organizations deliver fast, personalized, and intelligent service. Built in the cloud, it offers the scalability, security, and flexibility required by modern businesses.",
+      "01",
+      "Omnichannel Experience",
+      "Serve customers across voice, chat, email, social messaging, and digital channels from a unified interface.",
+      "02",
+      "Enterprise-Grade Security",
+      "Cisco-level security with compliance-ready architecture and encrypted communications.",
+      "03",
+      "AI-Enhanced Interactions",
+      "Leverage AI-powered agent assist, sentiment analysis, virtual agents, and predictive routing for faster and smarter support.",
+      "04",
+      "Cloud Scalability",
+      "Easily scale up or down based on demand with flexible subscription-based licensing.",
+      "05",
+      "Real-Time Insights",
+      "Dashboards and analytics for agent performance, customer journeys, and operational monitoring.",
+      "Cisco Webex Contact Center",
+      "Why Cisco Cloud Calling?",
+      "As a leading Cisco partner, Alpha Data provides:",
+      "01",
+      "Complete design, deployment, and migration services",
+      "02",
+      "Integration with existing telephony and CRM systems",
+      "03",
+      "Ongoing optimization, training, and managed support",
+      "04",
+      "Local UAE presence with certified specialists.",
+      "Contact Us",
+      "Transform customer engagement with Cisco Webex Contact Center.",
+      "Deliver smarter, faster, and more connected customer experiences with Cisco Webex Contact Center.",
+      "Arshad Qasem",
+      "arshad@alpha.ae",
+      "+971 55 386 7900",
+      "Rana Barhoume",
+      "rana@alpha.ae",
+      "+971 55 609 4005"
+    ]
+  },
+  {
+    "url": "https://www.alpha.ae/services/cisco-meraki/",
+    "title": "Cisco Meraki - Alpha Data",
+    "headings": [
+      "Cisco Meraki",
+      "Cisco Meraki.",
+      "Transform Your Network with Cloud-Managed IT",
+      "Product Highlights:"
+    ],
+    "paragraphs": [
+      "Alpha Data",
+      "Cisco Meraki",
+      "Powered by Cisco | Delivered by Alpha Data",
+      "Why Choose Meraki?",
+      "Cisco Meraki delivers powerful, secure, and easy-to-manage networking solutions designed for modern businesses. Simplify IT operations, boost security, and scale effortlessly with a centralized cloud platform.",
+      "01",
+      "Cloud-Based Management",
+      "02",
+      "Enhanced Security",
+      "03",
+      "Scalability for Any Organization",
+      "Whether you’re supporting one site or thousands, Meraki grows with you seamlessly.",
+      "04",
+      "Powerful Analytics",
+      "Gain deep insights into network usage, user behavior, and device performance.",
+      "Cisco Meraki",
+      "Meraki MR Wireless Access Points:",
+      "Meraki MX Security & SD-WAN:",
+      "Meraki MS Switches:",
+      "Meraki MV Smart Cameras:",
+      "Contact Us",
+      "Experience the simplicity and power of Cisco Meraki. Contact us for demos, pricing, or a customized solution.",
+      "Empower your network. Empower your business. Choose Cisco Meraki.",
+      "Arshad Qasem",
+      "arshad@alpha.ae",
+      "+971 55 386 7900",
+      "Rana Barhoume",
+      "rana@alpha.ae",
+      "+971 55 609 4005"
+    ]
+  },
+  {
+    "url": "https://www.alpha.ae/services/meraki-secure-sd-wan/",
+    "title": "Meraki Secure SD-WAN - Alpha Data",
+    "headings": [
+      "Meraki Secure SD-WAN",
+      "Secure SD-WAN for every branch",
+      "Smarter, More Resilient Connectivity",
+      "Product Highlights:"
+    ],
+    "paragraphs": [
+      "Alpha Data",
+      "Meraki Secure SD-WAN",
+      "Connect, protect and operate your sites from one cloud dashboard",
+      "Why choose this solution?",
+      "Replace costly, rigid MPLS with resilient, internet-based connectivity. Cisco Meraki MX combines a next-generation firewall with SD-WAN, and Alpha Data runs it for you with 24×7 monitoring and SLA-backed operations.",
+      "01",
+      "Zero-Touch rollout",
+      "Ship the appliance, plug it in, and the site configures itself from the cloud.",
+      "02",
+      "Security built in",
+      "Stateful firewall, intrusion prevention, malware protection and content filtering.",
+      "03",
+      "Always-on connectivity",
+      "Dual WAN with automatic failover across broadband, DIA and 4G/5G.",
+      "04",
+      "One pane of glass",
+      "Visibility of every site, link and application, with consistent policy everywhere.",
+      "Meraki Secure SD-WAN",
+      "Meraki MX Security & SD-WAN",
+      "Managed by Alpha Data",
+      "Contact Us",
+      "Talk to us about a branch assessment, a pilot site or a customised solution.",
+      "Arshad Qasem",
+      "arshad@alpha.ae",
+      "+971 55 386 7900",
+      "Rana Barhoume",
+      "rana@alpha.ae",
+      "+971 55 609 4005"
     ]
   },
   {
@@ -2330,17 +2631,6 @@
       "South Gulf Partner of the Year Award” from Veeam Software",
       "“Top Performer Award” from Adobe.",
       "“Best Systems Integrator of the Year Award” from tahawultech.com"
-    ]
-  },
-  {
-    "url": "https://www.alpha.ae/about-us/careers/",
-    "title": "Careers - Alpha Data",
-    "headings": [
-      "Careers"
-    ],
-    "paragraphs": [
-      "Alpha Data",
-      "Alpha Data provides a stimulating and challenging environment for our employees. Due to the high volume of resumes submitted, those which do not meet the minimum requirement will not be reviewed. If your application is shortlisted, you will normally hear from a member of the HR team within two weeks."
     ]
   },
   {

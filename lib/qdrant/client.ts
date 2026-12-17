@@ -1,5 +1,6 @@
-import { QdrantClient } from "@qdrant/js-client-rest";
+import { Index } from "@upstash/vector";
 
-export const qdrant = new QdrantClient({
-  url: "http://localhost:6333",
+export const vectorIndex = new Index({
+  url: process.env.UPSTASH_VECTOR_REST_URL!,
+  token: process.env.UPSTASH_VECTOR_REST_TOKEN!,
 });

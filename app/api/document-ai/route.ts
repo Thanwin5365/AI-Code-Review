@@ -66,7 +66,13 @@ export async function POST(request: Request) {
       await upsertChunks(chunks, embeddings, documentId, documentName);
       console.log("✅ Vectors uploaded");
 
-      const analysis = await analyseDocument(extractedText);
+      console.log("Step 5 - Starting document analysis...");
+
+const analysis = await analyseDocument(extractedText);
+
+console.log("Step 5 - Document analysis completed.");
+
+console.log("Step 6 - Sending response to browser...");
 
       return NextResponse.json({
         success: true,
